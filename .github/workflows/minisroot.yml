@@ -61,6 +61,12 @@ jobs:
             deps/ish-patches/*.patch) | shasum -a 256 | cut -d' ' -f1)"
           echo "key=$key" >> $GITHUB_OUTPUT
 
+      # Homebrew's current Go breaks rclone's pinned go-json-experiment (alias.go: undefined json.SkipFunc).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+
       - uses: actions/cache@v4
         with:
           key: minisroot-native-${{ steps.nk.outputs.key }}
@@ -130,8 +136,8 @@ jobs:
             echo "native deps cache hit ($key)"
           else
             echo "native deps cache miss; building ($key)"
-            brew install llvm lld libarchive pkg-config meson ninja go
-            export PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix go)/bin:$PATH"
+            brew install llvm lld libarchive pkg-config meson ninja
+            export PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"   # Go comes from actions/setup-go (1.25)
             go version
             ld.lld --version | sed -n '1p'
             ./deps/build_lame.sh
