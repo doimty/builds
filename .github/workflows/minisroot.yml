@@ -1,0 +1,330 @@
+name: MinisRoot (iOS 15.0+ rootless/roothide debs + TrollStore IPA)
+
+# Port of doimty/MinisRoot codemagic.yaml (workflow minis-root). Source is checked out with a read-only
+# deploy key; outputs are age-encrypted before upload.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/MinisRoot
+        default: main
+        required: true
+
+run-name: MinisRoot ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 240
+    env:
+      EXPECTED_XCODE: "Xcode 26.2"
+      EXPECTED_IOS_SDK: "26.2"
+      EXPECTED_ISH: "8a61cd5d3a6e226d6a56cfd556123b8658225f69"
+      AOJIT_ABI: "bd14aa62"
+      AOJIT_REPO: "doimty/minis-ish"
+      AOJIT_IMAGES: "0"
+      AOJIT_BATCHES: "core tools big"
+      NATIVE_CXX_SHA: "1648fc13a04a90521a2ef3887885ef2506208605"
+      ONNX_URL: "https://github.com/helloooideeeeea/RealTimeCutVADLibraryForXCFramework/releases/download/v1.0.0/onnxruntime.xcframework.zip"
+      ONNX_SHA256: "498ba860229e0ce45e6983ce44478a836b0c0763451ed37a8b1f8e74a8a0dc1f"
+      APM_URL: "https://github.com/helloooideeeeea/RealTimeCutVADLibraryForXCFramework/releases/download/v1.0.0/webrtc_audio_processing.xcframework.zip"
+      APM_SHA256: "3ee3d36e9207a09fa3133c405f08a49a0d023f173ee5b4a47c047362aba56856"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+    steps:
+      - name: Check out doimty/MinisRoot (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/MinisRoot
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.MINISROOT_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Build identity
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.2.app
+          echo "SRC_SHA=$(git rev-parse HEAD)" >> $GITHUB_ENV
+          # deb versions carry +ci<run>; stay above Codemagic (90000000000 + build number) and GitHub run ids
+          echo "SRC_RUN_ID=$((91000000000 + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> $GITHUB_ENV
+          echo "commit $(git rev-parse HEAD)"
+
+      - name: Native deps cache key
+        id: nk
+        run: |
+          git submodule update --init --recursive deps/ish
+          key="$( (echo "$EXPECTED_ISH"; cat deps/build_lame.sh deps/build_ffmpeg.sh deps/build_ish.sh \
+            deps/prepare_alpine_rootfs.sh deps/build_rclone_ios.sh deps/build_vad_framework.sh \
+            deps/rclone-mobile/go.sum $(find deps/rclone-mobile -name '*.go' -type f | LC_ALL=C sort) \
+            deps/ish-patches/*.patch) | shasum -a 256 | cut -d' ' -f1)"
+          echo "key=$key" >> $GITHUB_OUTPUT
+
+      - uses: actions/cache@v4
+        with:
+          key: minisroot-native-${{ steps.nk.outputs.key }}
+          path: |
+            deps/libs
+            deps/include
+            deps/frameworks
+            deps/resources
+            deps/lame-build
+            vendor/RealTimeCutVADLibrary/Frameworks
+
+      - name: Pin Xcode 26.2
+        shell: bash
+        run: |
+          export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
+          export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
+          mkdir -p "$CM_OUT" "$RUNNER_TEMP"
+          set -euo pipefail
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          test "$(printf '%s\n' "$xcode_version" | sed -n '1p')" = "$EXPECTED_XCODE"
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          printf 'iphoneos SDK %s\n' "$sdk"
+          test "$sdk" = "$EXPECTED_IOS_SDK"
+
+      - name: Automation companion (rootless + roothide)
+        shell: bash
+        run: |
+          export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
+          export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
+          mkdir -p "$CM_OUT" "$RUNNER_TEMP"
+          set -euo pipefail
+          python3 jailbreak/automation/test_native.py --static
+          python3 jailbreak/automation/test_native.py --native
+          for scheme in rootless roothide; do
+            bash jailbreak/automation/build.sh "$scheme" "$RUNNER_TEMP/automation-build-$scheme"
+          done
+
+      - name: Pinned iSH submodule
+        shell: bash
+        run: |
+          export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
+          export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
+          mkdir -p "$CM_OUT" "$RUNNER_TEMP"
+          set -euo pipefail
+          git submodule update --init --recursive deps/ish
+          sha="$(git -C deps/ish rev-parse HEAD)"
+          printf 'deps/ish %s\n' "$sha"
+          test "$sha" = "$EXPECTED_ISH"
+
+      - name: Native iOS deps (cached)
+        shell: bash
+        run: |
+          export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
+          export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
+          mkdir -p "$CM_OUT" "$RUNNER_TEMP"
+          set -euo pipefail
+          # [T-memory] The key also hashes the rclone-mobile Go sources: a Go-only
+          # change (e.g. librclone/memlimit.go, the 192 MiB heap limit) must
+          # rebuild Rclone.xcframework instead of reusing a cached archive.
+          key="$( (echo "$EXPECTED_ISH"; cat deps/build_lame.sh deps/build_ffmpeg.sh deps/build_ish.sh \
+            deps/prepare_alpine_rootfs.sh deps/build_rclone_ios.sh deps/build_vad_framework.sh \
+            deps/rclone-mobile/go.sum $(find deps/rclone-mobile -name '*.go' -type f | LC_ALL=C sort) \
+            deps/ish-patches/*.patch) | shasum -a 256 | cut -d' ' -f1)"
+          marker="deps/libs/.cm-native-key"
+          if [ -f "$marker" ] && [ "$(cat "$marker")" = "$key" ]; then
+            echo "native deps cache hit ($key)"
+          else
+            echo "native deps cache miss; building ($key)"
+            brew install llvm lld libarchive pkg-config meson ninja go
+            export PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$(brew --prefix go)/bin:$PATH"
+            go version
+            ld.lld --version | sed -n '1p'
+            ./deps/build_lame.sh
+            ./deps/build_ffmpeg.sh
+            ./deps/build_ish.sh
+            ./deps/prepare_alpine_rootfs.sh
+            ./deps/build_rclone_ios.sh
+            ./deps/build_vad_framework.sh
+            mkdir -p deps/libs
+            echo "$key" > "$marker"
+          fi
+          binary="vendor/RealTimeCutVADLibrary/Frameworks/RealTimeCutVADCXXLibrary.xcframework/ios-arm64/RealTimeCutVADCXXLibrary.framework/RealTimeCutVADCXXLibrary"
+          if [ ! -f "$binary" ]; then ./deps/build_vad_framework.sh; fi
+          test -f "$binary"
+          ls -ld deps/libs deps/frameworks deps/resources vendor/RealTimeCutVADLibrary/Frameworks
+
+      - name: AOJIT images (minis-ish release aojit-$AOJIT_ABI)
+        shell: bash
+        run: |
+          export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
+          export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
+          mkdir -p "$CM_OUT" "$RUNNER_TEMP"
+          set -euo pipefail
+          # Runs after the cached native deps on purpose: build_ish.sh (and the
+          # build_aot.sh it calls) only runs on a cache miss, so the images are
+          # fetched and assembled here every time instead.
+          rm -f deps/aot/aot_*.S
+          if [ "${AOJIT_IMAGES:-1}" = "1" ]; then
+            command -v zstd >/dev/null || brew install zstd
+            tag="aojit-$AOJIT_ABI"
+            dl="$CM_BUILD_DIR/aojit-dl"
+            rm -rf "$dl"; mkdir -p "$dl"
+            # [T-build] Unauthenticated api.github.com calls from Codemagic's
+            # shared egress IPs can hit the 60/h rate limit (403). Fall back to
+            # the release's SHA256SUMS on github.com/releases/download (not
+            # rate-limited) and list the assets from it; every file is still
+            # checksum-verified below.
+            if ! curl -fsSL -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/$AOJIT_REPO/releases/tags/$tag" -o "$dl/release.json"; then
+              echo "GitHub API unavailable for $tag; listing assets from SHA256SUMS"
+              base="https://github.com/$AOJIT_REPO/releases/download/$tag"
+              curl -fsSL --retry 3 "$base/SHA256SUMS" -o "$dl/SHA256SUMS.idx"
+              python3 -c 'import json,sys; d,b=sys.argv[1:]; ns=[l.split()[-1] for l in open(d+"/SHA256SUMS.idx") if l.strip()]+["SHA256SUMS"]; json.dump({"assets":[{"name":n,"size":0,"browser_download_url":b+"/"+n} for n in ns]},open(d+"/release.json","w"))' "$dl" "$base"
+              rm -f "$dl/SHA256SUMS.idx"
+            fi
+            python3 - "$dl" <<'PY'
+          import json, sys, urllib.request, os
+          d = sys.argv[1]
+          rel = json.load(open(os.path.join(d, 'release.json')))
+          names = []
+          for a in rel['assets']:
+              n = a['name']
+              batches = os.environ.get('AOJIT_BATCHES', 'core tools big').split()
+              want = n in ('manifest.json', 'SHA256SUMS') or any(f'-{b}-S.tar.zst' in n for b in batches)
+              if want:
+                  print('download', n, a['size'], flush=True)
+                  urllib.request.urlretrieve(a['browser_download_url'], os.path.join(d, n))
+                  names.append(n)
+          assert 'SHA256SUMS' in names and 'manifest.json' in names, 'release lacks SHA256SUMS / manifest.json'
+          PY
+            ( cd "$dl" && for f in *-S.tar.zst*; do grep -F "  $f" SHA256SUMS | grep -q . || { echo "no checksum for $f"; exit 1; }; grep -F "  $f" SHA256SUMS | shasum -a 256 -c -; done )
+            abi="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["abi"])' "$dl/manifest.json")"
+            test "$abi" = "$AOJIT_ABI" || { echo "manifest abi $abi != AOJIT_ABI $AOJIT_ABI"; exit 1; }
+            for base in $(cd "$dl" && ls | grep -- '-S.tar.zst' | sed 's/\.part[0-9]*$//' | sort -u); do
+              echo "unpack $base"
+              ( cd "$dl" && cat $(ls | grep -x -E "$(printf '%s' "$base" | sed 's/[.]/\\./g')(\.part[0-9]+)?" | sort) ) \
+                | zstd -d -q -c | tar -xf - -C deps/aot
+            done
+            cp "$dl/manifest.json" deps/aot/manifest.json
+            rm -rf "$dl"
+            n="$(ls deps/aot/aot_*.S | wc -l | tr -d ' ')"
+            echo "AOJIT: $n images for abi $AOJIT_ABI ($(du -sh deps/aot | cut -f1))"
+            test "$n" -gt 0
+            # [T-aojit-manifest] The app's AOJIT table (versions, build-ids,
+            # families, apk specs) is generated from this release's manifest,
+            # limited to the images actually unpacked, so it always matches
+            # what libish_aot.a links.
+            python3 scripts/gen_aojit_manifest.py deps/aot/manifest.json \
+              src/ios/Views/Rootfs/AOJITManifest.swift --aot-dir deps/aot
+          else
+            echo "AOJIT_IMAGES=0: linking the stub libish_aot.a"
+            python3 scripts/gen_aojit_manifest.py --empty src/ios/Views/Rootfs/AOJITManifest.swift
+          fi
+          IOS_DEPLOYMENT_TARGET=14.0 PLATFORM=iphoneos bash deps/build_aot.sh
+          ls -l deps/libs/libish_aot.a
+
+      - name: Build Minis Root debs
+        shell: bash
+        run: |
+          export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
+          export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
+          mkdir -p "$CM_OUT" "$RUNNER_TEMP"
+          set -euo pipefail
+          cp src/ios/Configs/ProviderCustomization.xcconfig.example \
+             src/ios/Configs/ProviderCustomization.xcconfig
+          mkdir -p "$RUNNER_TEMP/root-build"
+          set +e
+          # Release must not carry LLVM coverage instrumentation [T-memory].
+          # The Minis scheme turned coverage on for `xcodebuild build` too
+          # (Codemagic build 6b13e789: CLANG_COVERAGE_MAPPING=YES, swiftc
+          # -profile-generate -profile-coverage-mapping, clang
+          # -fprofile-instr-generate -fcoverage-mapping), which shipped
+          # __LLVM_COV + __DATA,__llvm_prf_* in Minis. Force it off and gate.
+          # (No -enableCodeCoverage here: xcodebuild only accepts it for test
+          # actions and fails `build` with it.)
+          xcodebuild \
+            -project src/ios/Minis.xcodeproj -scheme Minis -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/root-dd" \
+            ENABLE_CODE_COVERAGE=NO CLANG_ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
+            OTHER_CFLAGS="-DMINIS_ROOT_MANAGEMENT=1 -DMINIS_HOST_FILE_PROBE=1" \
+            OTHER_SWIFT_FLAGS="-DMINIS_ROOT_MANAGEMENT -DMINIS_HOST_FILE_PROBE -Xcc -DMINIS_ROOT_MANAGEMENT=1 -Xcc -DMINIS_HOST_FILE_PROBE=1" \
+            build > "$RUNNER_TEMP/root-build/xcodebuild.log" 2>&1
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ] && grep -qE -- '-profile-generate|-profile-coverage-mapping|-fprofile-instr-generate|-fcoverage-mapping' "$RUNNER_TEMP/root-build/xcodebuild.log"; then
+            echo "error: coverage instrumentation flags in a Release build log"; status=1
+          fi
+          python3 scripts/ios15_build_log.py "$RUNNER_TEMP/root-build/xcodebuild.log" --output-dir "$RUNNER_TEMP/root-build"
+          if [ "$status" -ne 0 ]; then
+            cat "$RUNNER_TEMP/root-build/errors.txt" || true
+            tail -n 80 "$RUNNER_TEMP/root-build/xcodebuild.log"
+          fi
+          cp -R "$RUNNER_TEMP/root-build" "$CM_OUT/logs"
+          test "$status" -eq 0
+          app_bin="$RUNNER_TEMP/root-dd/Build/Products/Release-iphoneos/Minis.app/Minis"
+          test -f "$app_bin"
+          # [T-review] Read otool's whole output first: under pipefail an early
+          # `grep -q` match can SIGPIPE otool and turn the match into "no match".
+          otool_lc="$(xcrun otool -l "$app_bin")"
+          if grep -qE 'segname __LLVM_COV|sectname __llvm_prf_cnts' <<<"$otool_lc"; then
+            echo "error: Minis binary contains __LLVM_COV / __llvm_prf_cnts (coverage on)"; exit 1
+          fi
+          swift_header="$(find "$RUNNER_TEMP/root-dd" -name Minis-Swift.h -type f -print -quit)"
+          test -n "$swift_header" -a -f "$swift_header"
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for offload in DeviceMCPOffload AutomationMCPOffload; do
+            xcrun --sdk iphoneos clang -fobjc-arc -fblocks -fsyntax-only \
+              -target arm64-apple-ios15.0 -isysroot "$sdk" \
+              -D MINIS_ROOT_MANAGEMENT=1 \
+              -I "$(dirname "$swift_header")" \
+              -I "$CM_BUILD_DIR/deps/include" \
+              -I "$CM_BUILD_DIR/deps/include/ish" \
+              -I "$CM_BUILD_DIR/src/ios/NativeOffloads" \
+              "src/ios/NativeOffloads/$offload.m"
+          done
+          python3 scripts/package_ios15_root_ipa.py \
+            --derived-data "$RUNNER_TEMP/root-dd" \
+            --configuration Release \
+            --minimum-os "15.0" \
+            --output-dir "$RUNNER_TEMP/root-ipa" \
+            --source-commit "$GITHUB_SHA" --actions-run-id "$GITHUB_RUN_ID"
+          for scheme in rootless roothide; do
+            python3 scripts/package_jailbreak_deb.py \
+              --manifest "$RUNNER_TEMP/root-ipa/manifest.json" \
+              --scheme "$scheme" \
+              --companion-build-dir "$RUNNER_TEMP/automation-build-${scheme}" \
+              --output-dir "$RUNNER_TEMP/deb-15.0-${scheme}" \
+              --source-commit "$GITHUB_SHA" --actions-run-id "$GITHUB_RUN_ID"
+          done
+          # Release assets: the Root IPA (TrollStore) and the two debs (IPA dropped
+          # 2026-12-05 in cb060e0, restored 2026-12-06 [T-ipa-restore]):
+          # MinisRoot-<version>-ios15.0-<scheme>-<sha7>.deb. The package id inside
+          # (com.openminis.app.root) is unchanged, so upgrades still apply.
+          # The manifests keep the packager's own names for verification.
+          short="${GITHUB_SHA:0:7}"
+          ver="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["marketing_version"])' "$RUNNER_TEMP/root-ipa/manifest.json" 2>/dev/null || echo 1.15)"
+          # [T-ipa-restore] 2026-12-06: publish the TrollStore IPA again next to
+          # the debs (same signed bytes the debs wrap).
+          mkdir -p "$CM_OUT/root-ipa"
+          cp "$RUNNER_TEMP/root-ipa/manifest.json" "$CM_OUT/root-ipa/"
+          for f in "$RUNNER_TEMP"/root-ipa/*.ipa; do cp "$f" "$CM_OUT/root-ipa/MinisRoot-${ver}-ios15.0-${short}.ipa"; done
+          for scheme in rootless roothide; do
+            mkdir -p "$CM_OUT/deb-15.0-$scheme"
+            cp "$RUNNER_TEMP/deb-15.0-$scheme/manifest.json" "$CM_OUT/deb-15.0-$scheme/"
+            for f in "$RUNNER_TEMP/deb-15.0-$scheme"/*.deb; do
+              cp "$f" "$CM_OUT/deb-15.0-$scheme/MinisRoot-${ver}-ios15.0-${scheme}-${short}.deb"
+            done
+          done
+          (cd "$CM_OUT" && find . -name '*.ipa' -o -name '*.deb' | sort | xargs shasum -a 256 | sed 's#  \./[^/]*/#  #' | tee SHA256SUMS.txt)
+
+      - name: Encrypt outputs (age)
+        if: always()
+        run: |
+          command -v age >/dev/null || brew install age >/dev/null
+          mkdir -p enc
+          tar -C cm-out -cf - . | age -r "$AGE_RECIPIENT" -o enc/minisroot.tar.age
+          ls -l enc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MinisRoot
+          path: enc/minisroot.tar.age
+          retention-days: 3
