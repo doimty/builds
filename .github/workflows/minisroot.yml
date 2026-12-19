@@ -336,6 +336,7 @@ jobs:
         run: |
           command -v age >/dev/null || brew install age >/dev/null
           mkdir -p enc
+          rm -rf cm-out/root-ipa; sed -i '' '/\.ipa$/d' cm-out/SHA256SUMS.txt 2>/dev/null || true   # debs only (Dome 2026-12-19)
           cp /tmp/build-logs/build.log cm-out/ 2>/dev/null || true
           tar -C cm-out -cf - . | age -r "$AGE_RECIPIENT" -o enc/minisroot.tar.age
           ls -l enc
