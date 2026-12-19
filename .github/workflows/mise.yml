@@ -1,0 +1,82 @@
+name: Mise (roothide + rootless)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/Mise
+        default: main
+        required: true
+      debug:
+        description: Debug build (MISE_DEBUG=1, writes jbroot(/Library/Mise/debug.log))
+        type: boolean
+        default: false
+
+run-name: Mise ${{ inputs.ref }}${{ inputs.debug && ' (debug)' || '' }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+      MISE_DEBUG: ${{ inputs.debug && '1' || '0' }}
+    steps:
+      - name: Check out doimty/Mise (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/Mise
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.MISE_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          xcodebuild -version
+          echo "commit $(git rev-parse HEAD)"
+
+      - name: Install tools
+        run: |
+          brew install ldid make dpkg || true
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Set up roothide Theos
+        run: |
+          THEOS=$HOME/theos
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch -q --depth 1 origin "$THEOS_COMMIT"
+          git -C "$THEOS" checkout -q --detach FETCH_HEAD
+          git -C "$THEOS" submodule update -q --init --recursive
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git $HOME/sdks
+          cd $HOME/sdks && git sparse-checkout set iPhoneOS16.5.sdk
+          mkdir -p "$THEOS/sdks" && mv $HOME/sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          echo "$THEOS/bin" >> $GITHUB_PATH
+
+      - name: Build packages
+        run: |
+          rm -rf packages
+          for scheme in roothide rootless; do
+            make clean >/dev/null
+            rm -rf .theos/_
+            make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=$scheme MISE_DEBUG=$MISE_DEBUG
+            mkdir -p ".stage-$scheme" && cp -R .theos/_/. ".stage-$scheme/"
+          done
+          ls -l packages/
+
+      - name: Verify ABI and packages
+        run: |
+          for f in $(find .stage-roothide .stage-rootless \( -name "*.dylib" -o -path "*MisePrefs.bundle/MisePrefs" \) -type f); do
+            echo "== $f"; otool -hv "$f"
+          done
+          for d in packages/*.deb; do echo "== $d $(dpkg-deb -f "$d" Architecture)"; done
+          test "$(ls packages/*_iphoneos-arm64e.deb | wc -l)" -eq 1
+          test "$(ls packages/*_iphoneos-arm64.deb | wc -l)" -eq 1
+          shasum -a 256 packages/*.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mise-${{ inputs.ref }}${{ inputs.debug && '-debug' || '' }}
+          path: packages/*.deb
+          retention-days: 14
