@@ -20,6 +20,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
     defaults:
       run:
         # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
@@ -119,7 +120,7 @@ jobs:
           command -v age >/dev/null || brew install age >/dev/null
           mkdir -p enc
           cp /tmp/build-logs/build.log dist/ 2>/dev/null || true
-          tar -C dist -cf - . | age -r "$AGE_RECIPIENT" -o enc/dopamine.tar.age
+          tar -C dist -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o enc/dopamine.tar.age
           ls -l enc
 
       - uses: actions/upload-artifact@v4

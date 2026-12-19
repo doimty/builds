@@ -21,6 +21,7 @@ jobs:
       THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
       MISE_DEBUG: ${{ inputs.debug && '1' || '0' }}
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
     defaults:
       run:
         # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
@@ -99,7 +100,7 @@ jobs:
           brew install age >/dev/null || true
           mkdir -p out packages
           cp /tmp/build-logs/build.log packages/ 2>/dev/null || true
-          tar -C packages -cf - . | age -r "$AGE_RECIPIENT" -o out/mise.tar.age
+          tar -C packages -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o out/mise.tar.age
           ls -l out
 
       - uses: actions/upload-artifact@v4
