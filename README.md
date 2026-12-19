@@ -5,7 +5,7 @@ Public build runners for doimty's private repositories. Public repos get unlimit
 - Each private repo has its own **read-only deploy key**; the private half is stored here as an Actions secret (`<REPO>_DEPLOY_KEY`). No personal token is stored.
 - Builds are **manual only** (`workflow_dispatch`). Only collaborators can start them; fork pull requests never see the secrets.
 - Logs are public, so steps print nothing: every step's output goes to `/tmp/build-logs/build.log`, which ships only inside the encrypted artifact (compiler warnings quote source lines).
-- Artifacts are **encrypted with age** to a single recipient before upload (`AGE_RECIPIENT` in each workflow); anyone can download the file but only the private key holder can open it. Artifacts expire after 3 days; releases are published in each project's own repo.
+- Artifacts are **encrypted with age** to two recipients before upload (`AGE_RECIPIENT` Hark, `AGE_RECIPIENT_DOME` Dome); anyone can download the file but only those two private keys can open it. Artifacts expire after 3 days; releases are published in each project's own repo.
 
 | Workflow | Repo | Output |
 | --- | --- | --- |
