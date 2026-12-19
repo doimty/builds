@@ -21,6 +21,10 @@ jobs:
       THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
       MISE_DEBUG: ${{ inputs.debug && '1' || '0' }}
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+    defaults:
+      run:
+        # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
+        shell: bash --noprofile --norc -eo pipefail -c 'mkdir -p /tmp/build-logs; echo "== step $GITHUB_ACTION $(date -u +%T)" >>/tmp/build-logs/build.log; exec >>/tmp/build-logs/build.log 2>&1; source "$0"' {0}
     steps:
       - name: Check out doimty/Mise (private, read-only deploy key)
         uses: actions/checkout@v4
@@ -77,13 +81,17 @@ jobs:
           shasum -a 256 packages/*.deb
 
       - name: Encrypt packages (age; only the holder of the private key can open them)
+        if: always()
+        shell: bash
         run: |
           brew install age >/dev/null || true
-          mkdir -p out
+          mkdir -p out packages
+          cp /tmp/build-logs/build.log packages/ 2>/dev/null || true
           tar -C packages -cf - . | age -r "$AGE_RECIPIENT" -o out/mise.tar.age
           ls -l out
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Mise-${{ inputs.debug && 'debug' || 'release' }}
           path: out/mise.tar.age

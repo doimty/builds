@@ -32,6 +32,10 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+    defaults:
+      run:
+        # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
+        shell: bash --noprofile --norc -eo pipefail -c 'mkdir -p /tmp/build-logs; echo "== step $GITHUB_ACTION $(date -u +%T)" >>/tmp/build-logs/build.log; exec >>/tmp/build-logs/build.log 2>&1; source "$0"' {0}
     steps:
       - name: Check out doimty/MinisRoot (private, read-only deploy key)
         uses: actions/checkout@v4
@@ -79,7 +83,6 @@ jobs:
             vendor/RealTimeCutVADLibrary/Frameworks
 
       - name: Pin Xcode 26.2
-        shell: bash
         run: |
           export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
           export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
@@ -93,7 +96,6 @@ jobs:
           test "$sdk" = "$EXPECTED_IOS_SDK"
 
       - name: Automation companion (rootless + roothide)
-        shell: bash
         run: |
           export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
           export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
@@ -106,7 +108,6 @@ jobs:
           done
 
       - name: Pinned iSH submodule
-        shell: bash
         run: |
           export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
           export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
@@ -118,7 +119,6 @@ jobs:
           test "$sha" = "$EXPECTED_ISH"
 
       - name: Native iOS deps (cached)
-        shell: bash
         run: |
           export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
           export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
@@ -155,7 +155,6 @@ jobs:
           ls -ld deps/libs deps/frameworks deps/resources vendor/RealTimeCutVADLibrary/Frameworks
 
       - name: AOJIT images (minis-ish release aojit-$AOJIT_ABI)
-        shell: bash
         run: |
           export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
           export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
@@ -225,7 +224,6 @@ jobs:
           ls -l deps/libs/libish_aot.a
 
       - name: Build Minis Root debs
-        shell: bash
         run: |
           export CM_BUILD_DIR="$GITHUB_WORKSPACE" CM_OUT="$GITHUB_WORKSPACE/cm-out" CM_COMMIT="$SRC_SHA"
           export GITHUB_SHA="$SRC_SHA" GITHUB_RUN_ID="$SRC_RUN_ID" RUNNER_TEMP="$GITHUB_WORKSPACE/cm-tmp"
@@ -322,9 +320,11 @@ jobs:
 
       - name: Encrypt outputs (age)
         if: always()
+        shell: bash
         run: |
           command -v age >/dev/null || brew install age >/dev/null
           mkdir -p enc
+          cp /tmp/build-logs/build.log cm-out/ 2>/dev/null || true
           tar -C cm-out -cf - . | age -r "$AGE_RECIPIENT" -o enc/minisroot.tar.age
           ls -l enc
 

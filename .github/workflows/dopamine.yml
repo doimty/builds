@@ -20,6 +20,10 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+    defaults:
+      run:
+        # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
+        shell: bash --noprofile --norc -eo pipefail -c 'mkdir -p /tmp/build-logs; echo "== step $GITHUB_ACTION $(date -u +%T)" >>/tmp/build-logs/build.log; exec >>/tmp/build-logs/build.log 2>&1; source "$0"' {0}
     steps:
       - name: Check out doimty/Dopamine-doimty (private, read-only deploy key)
         uses: actions/checkout@v4
@@ -98,9 +102,11 @@ jobs:
 
       - name: Encrypt outputs (age)
         if: always()
+        shell: bash
         run: |
           command -v age >/dev/null || brew install age >/dev/null
           mkdir -p enc
+          cp /tmp/build-logs/build.log dist/ 2>/dev/null || true
           tar -C dist -cf - . | age -r "$AGE_RECIPIENT" -o enc/dopamine.tar.age
           ls -l enc
 
