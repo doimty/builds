@@ -23,8 +23,20 @@ jobs:
     defaults:
       run:
         # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
-        shell: bash --noprofile --norc -eo pipefail -c 'mkdir -p /tmp/build-logs; echo "== step $GITHUB_ACTION $(date -u +%T)" >>/tmp/build-logs/build.log; exec >>/tmp/build-logs/build.log 2>&1; source "$0"' {0}
+        shell: bash /tmp/quiet-step.sh {0}
     steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
       - name: Check out doimty/Dopamine-doimty (private, read-only deploy key)
         uses: actions/checkout@v4
         with:
