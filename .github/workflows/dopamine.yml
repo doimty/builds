@@ -1,0 +1,112 @@
+name: Dopamine-doimty (roothide, legacy 3.0.12 isolation line)
+
+# Port of doimty/Dopamine-doimty codemagic.yaml (dopamine-legacy). Source via read-only deploy key;
+# the tipa/ipa are age-encrypted before upload. No release is published from here.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/Dopamine-doimty
+        default: main
+        required: true
+
+run-name: Dopamine ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+    steps:
+      - name: Check out doimty/Dopamine-doimty (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/Dopamine-doimty
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.DOPAMINE_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          echo "SRC_SHA=$(git rev-parse HEAD)" >> $GITHUB_ENV
+
+      - name: Install tools
+        run: |
+          brew install findutils gnu-sed coreutils make libarchive openssl dpkg || true
+          for f in make coreutils findutils gnu-sed; do echo "$(brew --prefix $f)/libexec/gnubin" >> $GITHUB_PATH; done
+
+      - name: Toolchain identity
+        run: |
+          mkdir -p dist
+          { echo "source_commit=$SRC_SHA"; xcodebuild -version
+            echo "iphoneos_sdk=$(xcrun --sdk iphoneos --show-sdk-version)"; clang --version
+            make --version | head -1; } | tee dist/toolchain.log
+
+      - name: Install THEOS
+        run: |
+          set -x
+          export THEOS="$GITHUB_WORKSPACE/theos"
+          mkdir -p "$THEOS"
+          curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos >> install-theos.sh
+          gsed -E "/^\s*get_theos\s*$/,+1 s/^(\s*)(get_sdks)\s*$/\1mkdir -p \${THEOS}\/sdks\n\1touch \${THEOS}\/sdks\/sdk\n\1\2/g" -i install-theos.sh
+          bash install-theos.sh
+          curl -L https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz --output "$THEOS/sdks/iPhoneOS16.5.sdk.tar.xz"
+          tar -xJf "$THEOS/sdks/iPhoneOS16.5.sdk.tar.xz" -C "$THEOS/sdks"
+          rm "$THEOS/sdks/iPhoneOS16.5.sdk.tar.xz"
+
+      - name: Replace ldid (Procursus build; Homebrew's asserts on `ldid -s <App dir>`)
+        run: |
+          brew unlink ldid || true
+          rm -f "$(brew --prefix)/bin/ldid"
+          curl -fsSL -o "$(brew --prefix)/bin/ldid" https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_arm64
+          chmod +x "$(brew --prefix)/bin/ldid"
+          which ldid
+
+      - name: Build host trustcache
+        run: |
+          git clone -q https://github.com/CRKatri/trustcache /tmp/trustcache
+          cd /tmp/trustcache
+          export CFLAGS="-I$(brew --prefix openssl)/include -arch $(uname -m)"
+          export LDFLAGS="-L$(brew --prefix openssl)/lib -arch $(uname -m)"
+          make -j$(sysctl -n hw.logicalcpu) OPENSSL=1
+          sudo cp trustcache /usr/local/bin/
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          export THEOS="$GITHUB_WORKSPACE/theos"
+          make -j$(sysctl -n hw.logicalcpu) NIGHTLY=1
+          VERSION="$(cat ./BaseBin/_external/basebin/.version)-$(cat ./BaseBin/_external/basebin/.version-roothide)"
+          STAMP=$(TZ=UTC date +'%Y.%m.%d-%H.%M.%S')
+          test -f "./Application/Dopamine-roothide-${VERSION}.tipa"
+          cp "./Application/Dopamine-roothide-${VERSION}.ipa"  "dist/doimty-3012-isolation-${VERSION}-${STAMP}.ipa"
+          cp "./Application/Dopamine-roothide-${VERSION}.tipa" "dist/doimty-3012-isolation-${VERSION}-${STAMP}.tipa"
+          echo "built ${VERSION}"
+
+      - name: Verify package
+        run: |
+          python3 scripts/verify-legacy-package.py \
+            --ipa dist/doimty-3012-isolation-*.ipa --tipa dist/doimty-3012-isolation-*.tipa \
+            --commit "$SRC_SHA" --output dist/doimty-3012-isolation-manifest.json
+          shasum -a 256 dist/*.tipa dist/*.ipa
+
+      - name: Encrypt outputs (age)
+        if: always()
+        run: |
+          command -v age >/dev/null || brew install age >/dev/null
+          mkdir -p enc
+          tar -C dist -cf - . | age -r "$AGE_RECIPIENT" -o enc/dopamine.tar.age
+          ls -l enc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Dopamine
+          path: enc/dopamine.tar.age
+          retention-days: 3
