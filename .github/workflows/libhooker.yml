@@ -1,0 +1,104 @@
+name: libhooker-roothide (libhooker + Configurator)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/libhooker-roothide
+        default: main
+        required: true
+
+run-name: libhooker ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+      SDK_COMMIT: 4a48e5409f8ea6ac422c44d91b86fa0f8ae010ff
+      THEOS_PACKAGE_SCHEME: roothide
+      FINALPACKAGE: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/libhooker-roothide (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/libhooker-roothide
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.LIBHOOKER_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          xcodebuild -version
+          echo "commit $(git rev-parse HEAD)"
+
+      - name: Install tools
+        run: |
+          for f in dpkg ldid make; do brew list --versions "$f" >/dev/null 2>&1 || brew install "$f"; done
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Set up roothide Theos + iPhoneOS17.3.1 SDK
+        run: |
+          THEOS=$HOME/theos
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch -q --depth 1 origin "$THEOS_COMMIT"
+          git -C "$THEOS" checkout -q --detach FETCH_HEAD
+          git -C "$THEOS" submodule update -q --init --recursive
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/xybp888/iOS-SDKs.git /tmp/ios-sdks
+          git -C /tmp/ios-sdks sparse-checkout set iPhoneOS17.3.1.sdk
+          git -C /tmp/ios-sdks fetch -q --depth 1 origin "$SDK_COMMIT"
+          git -C /tmp/ios-sdks checkout -q --detach "$SDK_COMMIT"
+          mkdir -p "$THEOS/sdks" && cp -R /tmp/ios-sdks/iPhoneOS17.3.1.sdk "$THEOS/sdks/"
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          echo "$THEOS/bin" >> $GITHUB_PATH
+
+      - name: Configurator preference regression
+        run: bash manager/tests/run.sh
+
+      - name: Build libhooker + Configurator
+        run: |
+          mkdir -p out-debs
+          rm -rf packages; make clean; make package
+          for deb in packages/*.deb; do python3 scripts/verify-package.py "$deb"; done
+          make -C manager -f build-roothide.mk package
+          for deb in manager/packages/*.deb; do python3 scripts/verify-configurator-package.py "$deb"; done
+          cp packages/*.deb manager/packages/*.deb out-debs/
+          ls -l out-debs; shasum -a 256 out-debs/*.deb
+
+      - name: Encrypt packages (age)
+        if: always()
+        shell: bash
+        run: |
+          brew install age >/dev/null || true
+          mkdir -p out out-debs
+          cp /tmp/build-logs/build.log out-debs/ 2>/dev/null || true
+          tar -C out-debs -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o out/libhooker.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: libhooker
+          path: out/libhooker.tar.age
+          retention-days: 3
