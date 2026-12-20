@@ -1,0 +1,113 @@
+name: insulation (roothide + rootless)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/insulation
+        default: main
+        required: true
+
+run-name: insulation ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+      SDK_URL: https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz
+      SDK_SHA256: 5e0fd3f01266cce4ce012d4a99b38eb56578fca40d09edc81cd83dee958202fb
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/insulation (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/insulation
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.INSULATION_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          xcodebuild -version
+          echo "commit $(git rev-parse HEAD)"
+
+      - name: Install tools
+        run: |
+          for f in dpkg ldid make; do brew list --versions "$f" >/dev/null 2>&1 || brew install "$f"; done
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Set up roothide Theos + SDK
+        run: |
+          THEOS=$HOME/theos
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch -q --depth 1 origin "$THEOS_COMMIT"
+          git -C "$THEOS" checkout -q --detach FETCH_HEAD
+          git -C "$THEOS" submodule update -q --init --recursive
+          curl -fsSL --retry 3 -o /tmp/sdk.tar.xz "$SDK_URL"
+          echo "$SDK_SHA256  /tmp/sdk.tar.xz" | shasum -a 256 -c
+          mkdir -p "$THEOS/sdks" && tar -xJf /tmp/sdk.tar.xz -C "$THEOS/sdks"
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          echo "$THEOS/bin" >> $GITHUB_PATH
+
+      - name: Icons
+        run: |
+          swift scripts/render-icons.swift icons-out
+          cp icons-out/icon.png icons-out/icon@2x.png icons-out/icon@3x.png InsulationPrefs/Resources/
+          cp icons-out/SettingsIcon.png InsulationCC/Resources/
+
+      - name: Checks
+        run: |
+          scripts/check-objc-port.sh
+          scripts/test-insulationctl-args.sh
+          scripts/test-insulationcc-native-selection-refresh.sh
+
+      - name: Build roothide + rootless
+        run: |
+          mkdir -p out-debs
+          for scheme in roothide rootless; do
+            rm -rf packages
+            make clean SDKVERSION=16.5
+            make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$scheme" SDKVERSION=16.5
+            deb="$(ls packages/*.deb | head -n 1)"
+            THEOS_PACKAGE_SCHEME="$scheme" scripts/verify-insulationctl-package.sh "$deb"
+            cp "$deb" out-debs/
+          done
+          ls -l out-debs; shasum -a 256 out-debs/*.deb
+
+      - name: Encrypt packages (age)
+        if: always()
+        shell: bash
+        run: |
+          brew install age >/dev/null || true
+          mkdir -p out out-debs
+          cp /tmp/build-logs/build.log out-debs/ 2>/dev/null || true
+          tar -C out-debs -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o out/insulation.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: insulation
+          path: out/insulation.tar.age
+          retention-days: 3

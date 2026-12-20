@@ -12,5 +12,6 @@ Public build runners for doimty's private repositories. Public repos get unlimit
 | `mise.yml` | doimty/Mise | roothide (arm64e) + rootless (arm64) debs |
 | `dopamine.yml` | doimty/Dopamine-doimty | roothide tipa + ipa (legacy 3.0.12 isolation line, port of its codemagic.yaml) |
 | `minisroot.yml` | doimty/MinisRoot | rootless + roothide debs, TrollStore IPA (port of its codemagic.yaml, Xcode 26.2 on macos-26) |
+| `insulation.yml` | doimty/insulation | roothide (arm64e) + rootless (arm64) debs (port of its codemagic.yaml) |
 
 Start a build: Actions → choose the workflow → Run workflow → enter the branch, tag or commit.
