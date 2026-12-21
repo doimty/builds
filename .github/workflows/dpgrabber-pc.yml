@@ -1,0 +1,86 @@
+name: DPPP PC (tests + exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/dpgrabber-standalone
+        default: feat/pc-webview
+        required: true
+
+run-name: DPPP PC ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+    defaults:
+      run:
+        # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs /tmp/out
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/dpgrabber-standalone (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/dpgrabber-standalone
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.DPGRABBER_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -r pc/requirements.txt pyinstaller
+
+      - name: Offline unit tests
+        run: |
+          cd pc
+          python -m unittest discover -s tests 2>&1 | tee /tmp/out/tests.log
+
+      - name: Build exe
+        run: |
+          printf 'SHA = "%s"\n' "$(git rev-parse --short HEAD)" > pc/build_stamp.py
+          pyinstaller --noconfirm --clean --onefile --windowed --icon pc/app.ico \
+            --add-data "pc/app.png;." --add-data "pc/webui;webui" \
+            --collect-all webview --name DPPP pc/dpgrabber_pc.py
+          cp dist/DPPP.exe /tmp/out/
+          sha256sum /tmp/out/DPPP.exe
+
+      - name: Check bundled webui
+        run: |
+          python -c "from PyInstaller.archive.readers import CArchiveReader as R; n=list(R('dist/DPPP.exe').toc); w=[x for x in n if 'webui' in x]; print(len(w), w[:5]); assert any(x.endswith('index.html') for x in w)"
+
+      - name: Encrypt outputs (age)
+        if: always()
+        shell: bash
+        run: |
+          curl -sSL -o /tmp/age.zip https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-windows-amd64.zip
+          unzip -q -o /tmp/age.zip -d /tmp && export PATH="/tmp/age:$PATH"
+          mkdir -p out /tmp/out
+          cp /tmp/build-logs/build.log /tmp/out/ 2>/dev/null || true
+          tar -C /tmp/out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o out/dppp-pc.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DPPP-pc
+          path: out/dppp-pc.tar.age
+          retention-days: 3
