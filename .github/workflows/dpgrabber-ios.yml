@@ -17,6 +17,7 @@ jobs:
       XCODE_APP: /Applications/Xcode_26.3.app
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
       AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
     defaults:
       run:
         # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
@@ -85,7 +86,7 @@ jobs:
           brew install age >/dev/null || true
           mkdir -p out /tmp/out
           cp /tmp/build-logs/build.log /tmp/out/ 2>/dev/null || true
-          tar -C /tmp/out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o out/dpgrabber-ios.tar.age
+          tar -C /tmp/out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -o out/dpgrabber-ios.tar.age
           ls -l out
 
       - uses: actions/upload-artifact@v4

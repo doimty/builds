@@ -21,6 +21,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
       AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
     defaults:
       run:
         shell: bash /tmp/quiet-step.sh {0}
@@ -102,7 +103,7 @@ jobs:
           brew install age >/dev/null || true
           mkdir -p out out-debs
           cp /tmp/build-logs/build.log out-debs/ 2>/dev/null || true
-          tar -C out-debs -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o out/insulation.tar.age
+          tar -C out-debs -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -o out/insulation.tar.age
           ls -l out
 
       - uses: actions/upload-artifact@v4

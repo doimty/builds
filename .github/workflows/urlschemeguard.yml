@@ -24,6 +24,7 @@ jobs:
       FINALPACKAGE: 1
       AGE_RECIPIENT: age13h8sqqy6cefmwwawez452ttap23gdr9lz7kgc5hv8nxtvze37eusgx478e
       AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
     defaults:
       run:
         # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
@@ -117,7 +118,7 @@ jobs:
           brew install age >/dev/null || true
           mkdir -p out packages release-artifacts
           cp /tmp/build-logs/build.log release-artifacts/steps.log 2>/dev/null || true
-          tar -cf - packages release-artifacts | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o out/urlschemeguard.tar.age
+          tar -cf - packages release-artifacts | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -o out/urlschemeguard.tar.age
           ls -l out
 
       - uses: actions/upload-artifact@v4
