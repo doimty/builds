@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or commit of doimty/dpgrabber-standalone
+        description: Branch, tag or commit of doimty/dppp-standalone
         default: feat/pc-webview
         required: true
 
@@ -34,12 +34,12 @@ jobs:
           source "$1"
           SH
 
-      - name: Check out doimty/dpgrabber-standalone (private, read-only deploy key)
+      - name: Check out doimty/dppp-standalone (private, read-only deploy key)
         uses: actions/checkout@v4
         with:
-          repository: doimty/dpgrabber-standalone
+          repository: doimty/dppp-standalone
           ref: ${{ inputs.ref }}
-          ssh-key: ${{ secrets.DPGRABBER_DEPLOY_KEY }}
+          ssh-key: ${{ secrets.DPPP_DEPLOY_KEY }}
           persist-credentials: false
 
       - uses: actions/setup-python@v5
@@ -60,7 +60,7 @@ jobs:
           printf 'SHA = "%s"\n' "$(git rev-parse --short HEAD)" > pc/build_stamp.py
           pyinstaller --noconfirm --clean --onefile --windowed --icon pc/app.ico \
             --add-data "pc/app.png;." --add-data "pc/webui;webui" \
-            --collect-all webview --name DPPP pc/dpgrabber_pc.py
+            --collect-all webview --name DPPP pc/dppp_pc.py
           cp dist/DPPP.exe /tmp/out/
           sha256sum /tmp/out/DPPP.exe
 

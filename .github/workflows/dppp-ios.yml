@@ -1,14 +1,14 @@
-name: DPGrabber iOS (tests + unsigned IPA)
+name: DPPP iOS (tests + unsigned IPA)
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or commit of doimty/dpgrabber-standalone
+        description: Branch, tag or commit of doimty/dppp-standalone
         default: fix/ios-p0
         required: true
 
-run-name: DPGrabber iOS ${{ inputs.ref }}
+run-name: DPPP iOS ${{ inputs.ref }}
 
 jobs:
   build:
@@ -35,12 +35,12 @@ jobs:
           source "$1"
           SH
 
-      - name: Check out doimty/dpgrabber-standalone (private, read-only deploy key)
+      - name: Check out doimty/dppp-standalone (private, read-only deploy key)
         uses: actions/checkout@v4
         with:
-          repository: doimty/dpgrabber-standalone
+          repository: doimty/dppp-standalone
           ref: ${{ inputs.ref }}
-          ssh-key: ${{ secrets.DPGRABBER_DEPLOY_KEY }}
+          ssh-key: ${{ secrets.DPPP_DEPLOY_KEY }}
           persist-credentials: false
 
       - name: Select Xcode 26
@@ -64,20 +64,20 @@ jobs:
       - name: Build unsigned app
         run: |
           cd ios
-          xcodebuild -project DPGrabber.xcodeproj -scheme DPGrabber -configuration Release \
+          xcodebuild -project DPPP.xcodeproj -scheme DPPP -configuration Release \
             -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
             CONFIGURATION_BUILD_DIR=build/Release-iphoneos build 2>&1 | tee /tmp/out/xcodebuild.log | grep -E "error:|warning:|BUILD" || true
-          test -d build/Release-iphoneos/DPGrabber.app
+          test -d build/Release-iphoneos/DPPP.app
 
       - name: Package unsigned IPA
         run: |
           cd ios
           rm -rf Payload && mkdir Payload
-          cp -R build/Release-iphoneos/DPGrabber.app Payload/
-          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" Payload/DPGrabber.app/Info.plist
-          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" Payload/DPGrabber.app/Info.plist
-          zip -qr /tmp/out/DPGrabber-unsigned.ipa Payload
-          shasum -a 256 /tmp/out/DPGrabber-unsigned.ipa
+          cp -R build/Release-iphoneos/DPPP.app Payload/
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" Payload/DPPP.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" Payload/DPPP.app/Info.plist
+          zip -qr /tmp/out/DPPP-unsigned.ipa Payload
+          shasum -a 256 /tmp/out/DPPP-unsigned.ipa
 
       - name: Encrypt outputs (age)
         if: always()
@@ -86,12 +86,12 @@ jobs:
           brew install age >/dev/null || true
           mkdir -p out /tmp/out
           cp /tmp/build-logs/build.log /tmp/out/ 2>/dev/null || true
-          tar -C /tmp/out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -o out/dpgrabber-ios.tar.age
+          tar -C /tmp/out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -o out/dppp-ios.tar.age
           ls -l out
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: DPGrabber-ios
-          path: out/dpgrabber-ios.tar.age
+          name: DPPP-ios
+          path: out/dppp-ios.tar.age
           retention-days: 3

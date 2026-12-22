@@ -14,8 +14,8 @@ Public build runners for doimty's private repositories. Public repos get unlimit
 | `minisroot.yml` | doimty/MinisRoot | rootless + roothide debs, TrollStore IPA (port of its codemagic.yaml, Xcode 26.2 on macos-26) |
 | `insulation.yml` | doimty/insulation | roothide (arm64e) + rootless (arm64) debs (port of its codemagic.yaml) |
 | `libhooker.yml` | doimty/libhooker-roothide | libhooker + Configurator roothide debs (port of its codemagic.yaml, tests/diagnostics trimmed) |
-| `dpgrabber-ios.yml` | doimty/dpgrabber-standalone | SwiftPM tests + unsigned IPA (ios/, Xcode 26.3 on macos-15) |
-| `dpgrabber-pc.yml` | doimty/dpgrabber-standalone | DPPP.exe (pc/, PyInstaller onefile with webui, windows-latest) |
+| `dppp-ios.yml` | doimty/dppp-standalone | SwiftPM tests + unsigned IPA (ios/, Xcode 26.3 on macos-15) |
+| `dppp-pc.yml` | doimty/dppp-standalone | DPPP.exe (pc/, PyInstaller onefile with webui, windows-latest) |
 | `urlschemeguard.yml` | doimty/URLSchemeGuard | macos-15, Xcode 16.4, roothide Theos 88506b2, system SDK, arm64e roothide deb with ABI/Mach-O gates |
 
 Start a build: Actions → choose the workflow → Run workflow → enter the branch, tag or commit.
