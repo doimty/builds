@@ -18,7 +18,7 @@ jobs:
   build:
     runs-on: macos-15
     env:
-      THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+      THEOS_COMMIT: 34f8cfeed8276626a5fcc55b205b10c9f0f1b7fc
       MISE_DEBUG: ${{ inputs.debug && '1' || '0' }}
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
       AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
@@ -67,6 +67,8 @@ jobs:
           git -C "$THEOS" fetch -q --depth 1 origin "$THEOS_COMMIT"
           git -C "$THEOS" checkout -q --detach FETCH_HEAD
           git -C "$THEOS" submodule update -q --init --recursive
+          # iOS < 15.4 arm64e: Theos must add -fno-ptrauth-objc-class-ro (theos/theos#898).
+          grep -q -- -fno-ptrauth-objc-class-ro "$THEOS/makefiles/targets/_common/iphone.mk" || { echo "pinned Theos lacks the iOS 15 class_ro fix"; exit 1; }
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git $HOME/sdks
           cd $HOME/sdks && git sparse-checkout set iPhoneOS16.5.sdk
           mkdir -p "$THEOS/sdks" && mv $HOME/sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"

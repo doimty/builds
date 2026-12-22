@@ -18,7 +18,7 @@ jobs:
   build:
     runs-on: macos-15
     env:
-      THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+      THEOS_COMMIT: 34f8cfeed8276626a5fcc55b205b10c9f0f1b7fc
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       THEOS_PACKAGE_SCHEME: roothide
       FINALPACKAGE: 1
@@ -76,6 +76,8 @@ jobs:
           git -C "$THEOS" fetch -q --depth 1 --no-recurse-submodules origin "$THEOS_COMMIT"
           git -C "$THEOS" checkout -q --detach FETCH_HEAD
           git -C "$THEOS" submodule update -q --init --recursive
+          # iOS < 15.4 arm64e: Theos must add -fno-ptrauth-objc-class-ro (theos/theos#898).
+          grep -q -- -fno-ptrauth-objc-class-ro "$THEOS/makefiles/targets/_common/iphone.mk" || { echo "pinned Theos lacks the iOS 15 class_ro fix"; exit 1; }
           if [ -d "$THEOS/sdks" ] && find "$THEOS/sdks" -maxdepth 1 -name '*.sdk' -print -quit | grep -q .; then
             echo 'roothide lane must not place an SDK in $THEOS/sdks'; exit 1
           fi
