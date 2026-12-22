@@ -1,0 +1,128 @@
+name: URLSchemeGuard (roothide)
+
+# Port of doimty/URLSchemeGuard .github/workflows/build.yml (package job):
+# macos-15 + Xcode 16.4, pinned roothide Theos, Xcode system iPhoneOS SDK,
+# build-log ABI gate, package + Mach-O gates. Output is age-encrypted.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/URLSchemeGuard
+        default: main
+        required: true
+
+run-name: URLSchemeGuard ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      THEOS_PACKAGE_SCHEME: roothide
+      FINALPACKAGE: 1
+      AGE_RECIPIENT: age13h8sqqy6cefmwwawez452ttap23gdr9lz7kgc5hv8nxtvze37eusgx478e
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+    defaults:
+      run:
+        # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/URLSchemeGuard (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/URLSchemeGuard
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.URLSCHEMEGUARD_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Host gates
+        run: |
+          echo "commit $(git rev-parse HEAD)"
+          bash scripts/run-host-tests.sh
+          bash scripts/forbidden-path-scan.sh
+
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun clang --version | head -1
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install tools
+        run: |
+          brew install dpkg ldid make || true
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Set up roothide Theos (pinned, no bundled SDK)
+        run: |
+          THEOS=$HOME/theos
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch -q --depth 1 --no-recurse-submodules origin "$THEOS_COMMIT"
+          git -C "$THEOS" checkout -q --detach FETCH_HEAD
+          git -C "$THEOS" submodule update -q --init --recursive
+          if [ -d "$THEOS/sdks" ] && find "$THEOS/sdks" -maxdepth 1 -name '*.sdk' -print -quit | grep -q .; then
+            echo 'roothide lane must not place an SDK in $THEOS/sdks'; exit 1
+          fi
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          echo "$THEOS/bin" >> $GITHUB_PATH
+
+      - name: Build
+        run: |
+          rm -rf packages release-artifacts
+          mkdir -p packages release-artifacts
+          make clean
+          unset SYSROOT
+          make package 2>&1 | tee release-artifacts/build.log
+          python3 scripts/verify_build_log.py release-artifacts/build.log
+          bash scripts/forbidden-path-scan.sh
+
+      - name: Verify package
+        run: |
+          debs=(packages/*.deb)
+          test "${#debs[@]}" -eq 1
+          deb="${debs[0]}"
+          python3 scripts/verify_release_package.py --package "$deb" --source-control control \
+            --expected-arch iphoneos-arm64e --report release-artifacts/verification-report.json
+          work="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$work"
+          python3 scripts/macho_report.py \
+            "$work/Library/MobileSubstrate/DynamicLibraries/URLSchemeGuard.dylib" \
+            "$work/Library/MobileSubstrate/DynamicLibraries/URLSchemeGuardLSD.dylib" \
+            "$work/Library/PreferenceBundles/URLGuardPrefs.bundle/URLGuardPrefs" \
+            --require-arm64e --require-versioned-ptrauth --json release-artifacts/macho-report.json
+          bash scripts/attribution-gate.sh "$deb"
+          shasum -a 256 "$deb"
+          echo "source_sha=$(git rev-parse HEAD)" > release-artifacts/provenance.txt
+          xcodebuild -version | tr '\n' ' ' >> release-artifacts/provenance.txt
+
+      - name: Encrypt (age; only the holders of the private keys can open it)
+        if: always()
+        shell: bash
+        run: |
+          brew install age >/dev/null || true
+          mkdir -p out packages release-artifacts
+          cp /tmp/build-logs/build.log release-artifacts/steps.log 2>/dev/null || true
+          tar -cf - packages release-artifacts | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -o out/urlschemeguard.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: URLSchemeGuard-roothide
+          path: out/urlschemeguard.tar.age
+          retention-days: 3
