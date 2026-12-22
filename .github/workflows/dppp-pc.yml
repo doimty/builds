@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or commit of doimty/dppp-standalone
+        description: Branch, tag or commit of doimty/DPPP
         default: feat/pc-webview
         required: true
 
@@ -34,10 +34,10 @@ jobs:
           source "$1"
           SH
 
-      - name: Check out doimty/dppp-standalone (private, read-only deploy key)
+      - name: Check out doimty/DPPP (private, read-only deploy key)
         uses: actions/checkout@v4
         with:
-          repository: doimty/dppp-standalone
+          repository: doimty/DPPP
           ref: ${{ inputs.ref }}
           ssh-key: ${{ secrets.DPPP_DEPLOY_KEY }}
           persist-credentials: false
