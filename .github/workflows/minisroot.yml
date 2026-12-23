@@ -34,6 +34,7 @@ jobs:
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
       AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
       AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
     defaults:
       run:
         # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
@@ -340,7 +341,7 @@ jobs:
           mkdir -p enc
           rm -rf cm-out/root-ipa; sed -i '' '/\.ipa$/d' cm-out/SHA256SUMS.txt 2>/dev/null || true   # debs only (Dome 2026-12-19)
           cp /tmp/build-logs/build.log cm-out/ 2>/dev/null || true
-          tar -C cm-out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -o enc/minisroot.tar.age
+          tar -C cm-out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -o enc/minisroot.tar.age
           ls -l enc
 
       - uses: actions/upload-artifact@v4
