@@ -1,0 +1,88 @@
+name: HarkStack (iOS 15 unsigned IPA)
+
+# doimty/hark-stack is private: its source is checked out with a read-only
+# deploy key and every output (IPA + build log) is age-encrypted before upload.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/hark-stack
+        default: feat/ios15-compat
+        required: true
+
+run-name: HarkStack ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
+    defaults:
+      run:
+        # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/hark-stack (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/hark-stack
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.HARKSTACK_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Build unsigned IPA
+        run: |
+          mkdir -p out
+          git rev-parse HEAD | tee out/COMMIT.txt
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          bash scripts/build-uikit-ipa.sh
+          cp ios/build/hark-ios15-unsigned.ipa out/
+
+      - name: Check deployment target (must be 15.0)
+        run: |
+          set -euo pipefail
+          cd ios/build
+          rm -rf chk && mkdir chk && cd chk && unzip -q ../hark-ios15-unsigned.ipa
+          app=$(find Payload -maxdepth 1 -name '*.app' -type d | head -n1)
+          lipo -archs "$app/HarkStack" | grep -q arm64
+          vtool -show-build "$app/HarkStack" | grep -q 'minos 15.0'
+          [ "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = "15.0" ]
+          (cd "$GITHUB_WORKSPACE/out" && shasum -a 256 hark-ios15-unsigned.ipa | tee SHA256SUMS.txt)
+
+      - name: Encrypt outputs (age)
+        if: always()
+        shell: bash
+        run: |
+          command -v age >/dev/null || brew install age >/dev/null
+          mkdir -p out enc
+          cp ios/build/xcodebuild.log out/ 2>/dev/null || true
+          grep -E 'error:|\*\* BUILD' out/xcodebuild.log > out/errors.txt 2>/dev/null || true
+          cp /tmp/build-logs/build.log out/ 2>/dev/null || true
+          tar -C out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -o enc/hark-stack.tar.age
+          ls -l enc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HarkStack
+          path: enc/hark-stack.tar.age
+          retention-days: 3
