@@ -9,6 +9,10 @@ on:
         description: Branch, tag or commit of doimty/hark-stack
         default: feat/ios15-compat
         required: true
+      tests:
+        description: Also run the HarkStackTests unit tests (iOS simulator, separate job)
+        type: boolean
+        default: true
 
 run-name: HarkStack ${{ inputs.ref }}
 
@@ -87,4 +91,75 @@ jobs:
         with:
           name: HarkStack
           path: enc/hark-stack.tar.age
+          retention-days: 3
+
+  test:
+    name: Unit tests (HarkStackTests, simulator)
+    if: inputs.tests
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
+      AGE_RECIPIENT_HARKSTACK: age1zsvl4tztmc3jhjsg6v69dsv8lc0ljznwxlqk2vqw28a64f5uaggq3fnncn
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/hark-stack (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/hark-stack
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.HARKSTACK_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Run unit tests
+        run: |
+          mkdir -p tout
+          git rev-parse HEAD > tout/COMMIT.txt
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          cd ios && xcodegen generate
+          SIM=$(xcrun simctl list devices available | grep -E 'iPhone' | head -n1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "Simulator: $SIM"
+          # Same as hark-stack's own test job: the simulator runtime lacks
+          # libswiftWebKit for target 15, so logic tests run at 17.0.
+          xcodebuild -project HarkStack.xcodeproj -scheme HarkStack \
+            -destination "platform=iOS Simulator,id=$SIM" \
+            -only-testing:HarkStackTests \
+            CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            test > "$GITHUB_WORKSPACE/tout/xcodebuild-test.log" 2>&1
+
+      - name: Encrypt test outputs (age)
+        if: always()
+        shell: bash
+        run: |
+          command -v age >/dev/null || brew install age >/dev/null
+          mkdir -p tout enc
+          grep -E "error:|Test Case .* failed|XCTAssert|\*\* TEST|Executed [0-9]+ test" tout/xcodebuild-test.log > tout/results.txt 2>/dev/null || true
+          cp /tmp/build-logs/build.log tout/ 2>/dev/null || true
+          tar -C tout -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -r "$AGE_RECIPIENT_HARKSTACK" -o enc/hark-stack-tests.tar.age
+          ls -l enc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HarkStack-tests
+          path: enc/hark-stack-tests.tar.age
           retention-days: 3
