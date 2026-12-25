@@ -95,12 +95,13 @@ jobs:
         shell: bash
         run: |
           brew install age >/dev/null || true
-          mkdir -p out
-          cp /tmp/build-logs/build.log tweak/packages/ 2>/dev/null || true
+          mkdir -p out stage
+          cp -R tweak/packages/. stage/ 2>/dev/null || true
+          cp /tmp/build-logs/build.log stage/ 2>/dev/null || true
           RECIPS=(-r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_HARK")
           [ -n "$AGE_RECIPIENT_MTJB" ] && RECIPS+=(-r "$AGE_RECIPIENT_MTJB")
-          tar -C tweak/packages -cf - . | age "${RECIPS[@]}" -o out/mtjb.tar.age
-          ls -l out
+          tar -C stage -cf - . | age "${RECIPS[@]}" -o out/mtjb.tar.age
+          ls -l out stage
 
       - uses: actions/upload-artifact@v4
         if: always()
