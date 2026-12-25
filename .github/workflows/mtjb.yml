@@ -16,7 +16,11 @@ run-name: MTJB ${{ inputs.ref }}${{ inputs.debug && ' (debug)' || '' }}
 
 jobs:
   build:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     env:
       THEOS_COMMIT: 34f8cfeed8276626a5fcc55b205b10c9f0f1b7fc
       MTJB_DEBUG: ${{ inputs.debug && '1' || '0' }}
@@ -106,6 +110,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: MTJB-${{ inputs.debug && 'debug' || 'release' }}
+          name: MTJB-${{ inputs.debug && 'debug' || 'release' }}-${{ matrix.runner }}
           path: out/mtjb.tar.age
           retention-days: 3
