@@ -8,6 +8,9 @@
 //   G+0x68                     pointer (object whose vtable+0xf8 is called; guess: AppleCLPC instance)
 //   G+0xbf8 + cpu*4            u32 cluster id of each cpu
 //   G+0xc40 + cl*0x90          u64 core bitmap of cluster cl (15.2 popcounts it for the slot-0 count)
+//     +0x08..+0x30 5 x f64, +0x30 f64 (85.0 on device), +0x38 4 x u64 cumulative core masks,
+//     +0x5c 4 x u32 table A, +0x70 4 x u32 table B (E: 720/1330/1940/2550, P: 4520/6510.. on device;
+//     unit unknown, guess per-active-core-count power/limit; A vs B guess current vs default)
 //   G+0x1778 + i*3             u16 + u8 "floor" table entries (15.2 reset sites store entry data)
 //   OBJ = G+0x2400             first arg of update path 0x844e5c (caller 0x8519a8: add x0,G,#0x2400)
 //   OBJ + cpu*0x100 + 0x70     u32 per-cpu field
@@ -27,7 +30,7 @@
 #include "kread.h"
 #include "ioreport.h"
 
-#define CLPCDUMP_VERSION "0.1.0"
+#define CLPCDUMP_VERSION "0.1.1"
 
 #define STATIC_KBASE   0xfffffff007004000ULL
 #define STATIC_KSIZE   0x02e00000ULL           // up to end of CLPC __DATA (0xfffffff009e0c000) and beyond
@@ -63,6 +66,7 @@ typedef struct {
     uint8_t cpu_state[MAX_CPU];
     int ncl;
     uint64_t cl_bitmap[MAX_CL];
+    uint8_t cl_blk[MAX_CL][0x90];
     uint8_t cl_ref[MAX_CL][NSTATE];
     uint64_t cl_ts[MAX_CL][NSTATE];
     int read_errors;
@@ -72,6 +76,7 @@ typedef struct {
     // userland
     ior_result ior;
     uint32_t fe[24], fp[24]; int nfe, nfp;
+    char dtkeys[512];
 } snap_t;
 
 static int opt_json, opt_raw, opt_force, opt_nokernel, opt_objdump, opt_ms = 1000;
@@ -125,7 +130,8 @@ static void take_kernel(snap_t *s)
     }
     s->ncl = maxcl < 2 ? 2 : maxcl;
     for (int cl = 0; cl < s->ncl; cl++) {
-        rd(s, G_VA + 0xc40 + (uint64_t)cl * 0x90, &s->cl_bitmap[cl], 8);
+        rd(s, G_VA + 0xc40 + (uint64_t)cl * 0x90, s->cl_blk[cl], sizeof(s->cl_blk[cl]));
+        memcpy(&s->cl_bitmap[cl], s->cl_blk[cl], 8);
         uint64_t b = G_VA + OBJ_OFF + (uint64_t)cl * 0x100;
         rd(s, b + 0x600, s->cl_ref[cl], NSTATE);
         rd(s, b + 0x610, s->cl_ts[cl], sizeof(s->cl_ts[cl]));
@@ -153,6 +159,7 @@ static void take(snap_t *s, bool kernel)
     size_t l = sizeof(s->ncpu); sysctlbyname("hw.ncpu", &s->ncpu, &l, NULL, 0);
     s->nfe = dt_freq_table("voltage-states1-sram", s->fe, 24);
     s->nfp = dt_freq_table("voltage-states5-sram", s->fp, 24);
+    if (!s->nfe || !s->nfp) dt_list_keys("voltage-states", s->dtkeys, sizeof(s->dtkeys));
     if (kernel) {
         if (!g_kr.ready) snprintf(s->k_err, sizeof(s->k_err), "%s", g_kr.error);
         else take_kernel(s);
@@ -208,6 +215,7 @@ static void print_ior(FILE *f, snap_t *s)
         for (int i = 0; i < s->nfp; i++) fprintf(f, " %u", s->fp[i]);
         fprintf(f, "\n  (state->MHz mapping = n-th non-idle state -> n-th table entry; a guess)\n");
     }
+    if (s->dtkeys[0]) fprintf(f, "  pmgr DT voltage-states keys: %s\n", s->dtkeys);
 }
 
 static void print_perflevels(FILE *f)
@@ -231,6 +239,24 @@ static void print_perflevels(FILE *f)
         }
         fprintf(f, "\n");
     }
+}
+
+static void blk_tables(const uint8_t *b, uint32_t A[4], uint32_t B[4])
+{
+    memcpy(A, b + 0x5c, 16); memcpy(B, b + 0x70, 16);
+}
+
+static void print_blk(FILE *f, int cl, const uint8_t *b)
+{
+    double d[6]; uint64_t m[4]; uint32_t A[4], B[4];
+    memcpy(d, b + 0x08, sizeof(d)); memcpy(m, b + 0x38, sizeof(m)); blk_tables(b, A, B);
+    fprintf(f, "    params(G+0xc40+cl*0x90): f64[0..4]=%.4f %.4f %.4f %.4f %.4f  f64@+0x30=%.1f\n",
+            d[0], d[1], d[2], d[3], d[4], d[5]);
+    fprintf(f, "      core masks@+0x38: 0x%llx 0x%llx 0x%llx 0x%llx\n",
+            (unsigned long long)m[0], (unsigned long long)m[1], (unsigned long long)m[2], (unsigned long long)m[3]);
+    bool diff = memcmp(A, B, 16) != 0;
+    fprintf(f, "      table A@+0x5c: %u %u %u %u | table B@+0x70: %u %u %u %u  => %s (unit unknown)\n",
+            A[0], A[1], A[2], A[3], B[0], B[1], B[2], B[3], diff ? "A!=B (limit applied?)" : "A==B");
 }
 
 static void print_text(FILE *f, snap_t *s)
@@ -279,6 +305,7 @@ static void print_text(FILE *f, snap_t *s)
             fprintf(f, "\n    sum=%d (u8 sum %d) vs cores %d  underflow-slots(>=0xf0)=%d  mismatching-slots=%d  => %s\n",
                     sum, sum & 0xff, ncores, under, mism,
                     under ? "UNDERFLOW (leak suspected)" : (mism || (sum & 0xff) != ncores) ? "MISMATCH" : "consistent");
+            print_blk(f, cl, s->cl_blk[cl]);
             fprintf(f, "    timestamps (OBJ+cl*0x100+0x610+s*8):");
             for (int k = 0; k < NSTATE; k++) if (s->cl_ts[cl][k]) fprintf(f, " [%d]%llu", k, (unsigned long long)s->cl_ts[cl][k]);
             fprintf(f, "\n");
@@ -337,6 +364,8 @@ static void print_json(FILE *f, snap_t *s)
         for (int cl = 0; cl < s->ncl; cl++) {
             fprintf(f, "%s{\"cluster\":%d,\"bitmap\":\"0x%llx\",\"refcount\":[", cl ? "," : "", cl, (unsigned long long)s->cl_bitmap[cl]);
             for (int k = 0; k < NSTATE; k++) fprintf(f, "%s%u", k ? "," : "", s->cl_ref[cl][k]);
+            { uint32_t A[4], B[4]; blk_tables(s->cl_blk[cl], A, B);
+              fprintf(f, "],\"table_a\":[%u,%u,%u,%u],\"table_b\":[%u,%u,%u,%u", A[0], A[1], A[2], A[3], B[0], B[1], B[2], B[3]); }
             fprintf(f, "],\"timestamps\":[");
             for (int k = 0; k < NSTATE; k++) fprintf(f, "%s%llu", k ? "," : "", (unsigned long long)s->cl_ts[cl][k]);
             fprintf(f, "]}");
@@ -358,7 +387,9 @@ static void print_json(FILE *f, snap_t *s)
         }
         fprintf(f, "]}");
     }
-    fprintf(f, "]},\"dvfs_mhz\":{\"e\":[");
+    fprintf(f, "]},");
+    jstr(f, "dt_voltage_keys", s->dtkeys, true);
+    fprintf(f, "\"dvfs_mhz\":{\"e\":[");
     for (int i = 0; i < s->nfe; i++) fprintf(f, "%s%u", i ? "," : "", s->fe[i]);
     fprintf(f, "],\"p\":[");
     for (int i = 0; i < s->nfp; i++) fprintf(f, "%s%u", i ? "," : "", s->fp[i]);

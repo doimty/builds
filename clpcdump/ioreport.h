@@ -27,3 +27,6 @@ void ior_sample(ior_result *r, int interval_ms);
 // DVFS table from IODeviceTree:/arm-io/pmgr voltage-statesN-sram (freq Hz, uV pairs).
 // Returns count of MHz values written.
 int dt_freq_table(const char *prop, uint32_t *mhz, int max);
+#include <stddef.h>
+// List pmgr property names starting with prefix as "name(len)"; returns count.
+int dt_list_keys(const char *prefix, char *out, size_t outlen);

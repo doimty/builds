@@ -12,5 +12,13 @@
 	<true/>
 	<key>com.apple.private.iokit.ioreporter</key>
 	<true/>
+	<key>com.apple.private.ioreport.client</key>
+	<true/>
+	<key>com.apple.security.exception.iokit-user-client-class</key>
+	<array>
+		<string>IOSurfaceRootUserClient</string>
+		<string>IOReportUserClient</string>
+		<string>IOReportHubUserClient</string>
+	</array>
 </dict>
 </plist>

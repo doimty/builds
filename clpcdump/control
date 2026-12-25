@@ -1,6 +1,6 @@
 Package: com.doimty.clpcdump
 Name: clpcdump
-Version: 0.1.0
+Version: 0.1.1
 Architecture: iphoneos-arm64e
 Description: Read-only AppleCLPC state dumper (iPhone14,3, iOS 15.1.1 19B81). Diagnoses the "stuck at 2016 MHz" bug. Never writes kernel memory.
 Maintainer: doimty

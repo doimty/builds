@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 typedef CFMutableDictionaryRef (*f_copy_t)(CFStringRef, CFStringRef, uint64_t, uint64_t, uint64_t);
@@ -46,9 +47,25 @@ void ior_sample(ior_result *r, int interval_ms)
     if (!chans && cplx) { chans = cplx; cplx = NULL; }
     if (chans && cplx && Merge) Merge(chans, cplx, NULL);
     if (!chans) { snprintf(r->error, sizeof(r->error), "no 'CPU Stats' channels"); return; }
+    CFIndex nchan = 0;
+    CFArrayRef ca = (CFArrayRef)CFDictionaryGetValue(chans, CFSTR("IOReportChannels"));
+    if (ca && CFGetTypeID(ca) == CFArrayGetTypeID()) nchan = CFArrayGetCount(ca);
     CFMutableDictionaryRef subbed = NULL;
     void *sub = Sub(NULL, chans, &subbed, 0, NULL);
-    if (!sub || !subbed) { snprintf(r->error, sizeof(r->error), "IOReportCreateSubscription failed (entitlement?)"); return; }
+    if (!sub || !subbed) {
+        // retry with the whole "CPU Stats" group
+        CFMutableDictionaryRef all = Copy(CFSTR("CPU Stats"), NULL, 0, 0, 0);
+        if (all) { subbed = NULL; sub = Sub(NULL, all, &subbed, 0, NULL); }
+        if (!sub || !subbed) {
+            snprintf(r->error, sizeof(r->error),
+                     "IOReportCreateSubscription failed (channels=%ld, whole-group retry %s; entitlement/user-client denied?)",
+                     (long)nchan, all ? "failed" : "unavailable");
+            if (all) CFRelease(all);
+            return;
+        }
+        CFRelease(chans); chans = all;
+        if (cplx) { CFRelease(cplx); cplx = NULL; }
+    }
     CFDictionaryRef a = Samp(sub, subbed, NULL);
     usleep((useconds_t)interval_ms * 1000);
     CFDictionaryRef b = Samp(sub, subbed, NULL);
@@ -100,4 +117,30 @@ int dt_freq_table(const char *prop, uint32_t *mhz, int max)
     }
     CFRelease(v);
     return n;
+}
+
+int dt_list_keys(const char *prefix, char *out, size_t outlen)
+{
+    out[0] = 0;
+    io_registry_entry_t e = IORegistryEntryFromPath(kIOMasterPortDefault, "IODeviceTree:/arm-io/pmgr");
+    if (!e) { snprintf(out, outlen, "(no IODeviceTree:/arm-io/pmgr)"); return -1; }
+    CFMutableDictionaryRef props = NULL;
+    if (IORegistryEntryCreateCFProperties(e, &props, kCFAllocatorDefault, 0) != KERN_SUCCESS || !props) {
+        IOObjectRelease(e); snprintf(out, outlen, "(pmgr properties unreadable)"); return -1;
+    }
+    CFIndex n = CFDictionaryGetCount(props);
+    const void **keys = calloc((size_t)n, sizeof(void *)), **vals = calloc((size_t)n, sizeof(void *));
+    CFDictionaryGetKeysAndValues(props, keys, vals);
+    int cnt = 0; size_t used = 0;
+    for (CFIndex i = 0; i < n; i++) {
+        char k[96]; cfstr((CFStringRef)keys[i], k, sizeof(k));
+        if (strncmp(k, prefix, strlen(prefix))) continue;
+        long len = CFGetTypeID(vals[i]) == CFDataGetTypeID() ? (long)CFDataGetLength((CFDataRef)vals[i]) : -1;
+        int w = snprintf(out + used, outlen - used, "%s%s(%ld)", cnt ? " " : "", k, len);
+        if (w < 0 || (size_t)w >= outlen - used) break;
+        used += (size_t)w; cnt++;
+    }
+    free(keys); free(vals); CFRelease(props); IOObjectRelease(e);
+    if (!cnt) snprintf(out, outlen, "(no %s* keys)", prefix);
+    return cnt;
 }
