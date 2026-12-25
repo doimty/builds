@@ -30,6 +30,8 @@ jobs:
       AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
       # Hark project "hark-stack 并行对话与同步" (reads CI logs from its sandbox)
       AGE_RECIPIENT_HARKSTACK: age1zsvl4tztmc3jhjsg6v69dsv8lc0ljznwxlqk2vqw28a64f5uaggq3fnncn
+      # Hark project "WhatsApp 动态图标兼容问题" (same key as urlschemeguard.yml)
+      AGE_RECIPIENT_WA: age13h8sqqy6cefmwwawez452ttap23gdr9lz7kgc5hv8nxtvze37eusgx478e
     defaults:
       run:
         # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
@@ -83,7 +85,7 @@ jobs:
           cp ios/build/xcodebuild.log out/ 2>/dev/null || true
           grep -E 'error:|\*\* BUILD' out/xcodebuild.log > out/errors.txt 2>/dev/null || true
           cp /tmp/build-logs/build.log out/ 2>/dev/null || true
-          tar -C out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -r "$AGE_RECIPIENT_HARKSTACK" -o enc/hark-stack.tar.age
+          tar -C out -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -r "$AGE_RECIPIENT_HARKSTACK" -r "$AGE_RECIPIENT_WA" -o enc/hark-stack.tar.age
           ls -l enc
 
       - uses: actions/upload-artifact@v4
@@ -106,6 +108,8 @@ jobs:
       AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
       AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
       AGE_RECIPIENT_HARKSTACK: age1zsvl4tztmc3jhjsg6v69dsv8lc0ljznwxlqk2vqw28a64f5uaggq3fnncn
+      # Hark project "WhatsApp 动态图标兼容问题" (same key as urlschemeguard.yml)
+      AGE_RECIPIENT_WA: age13h8sqqy6cefmwwawez452ttap23gdr9lz7kgc5hv8nxtvze37eusgx478e
     defaults:
       run:
         shell: bash /tmp/quiet-step.sh {0}
@@ -154,7 +158,7 @@ jobs:
           mkdir -p tout enc
           grep -E "error:|Test Case .* failed|XCTAssert|\*\* TEST|Executed [0-9]+ test" tout/xcodebuild-test.log > tout/results.txt 2>/dev/null || true
           cp /tmp/build-logs/build.log tout/ 2>/dev/null || true
-          tar -C tout -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -r "$AGE_RECIPIENT_HARKSTACK" -o enc/hark-stack-tests.tar.age
+          tar -C tout -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -r "$AGE_RECIPIENT_HARKSTACK" -r "$AGE_RECIPIENT_WA" -o enc/hark-stack-tests.tar.age
           ls -l enc
 
       - uses: actions/upload-artifact@v4
