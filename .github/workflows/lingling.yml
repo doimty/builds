@@ -1,0 +1,86 @@
+name: LingLing (iOS 15 unsigned IPA)
+
+# doimty/LingLing is private: checked out with a read-only deploy key,
+# every output (IPA + build log) is age-encrypted before upload.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/LingLing
+        default: feat/v1
+        required: true
+
+run-name: LingLing ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
+      # Hark project "表情包预览 iPhone App"
+      AGE_RECIPIENT_LL: age13h8sqqy6cefmwwawez452ttap23gdr9lz7kgc5hv8nxtvze37eusgx478e
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/LingLing (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/LingLing
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.LINGLING_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Build unsigned IPA
+        run: |
+          mkdir -p out
+          git rev-parse HEAD | tee out/COMMIT.txt
+          xcodebuild -version
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          bash scripts/build-ipa.sh
+          cp build/LingLing-unsigned.ipa out/
+
+      - name: Check deployment target (must be 15.0)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/chk && mkdir /tmp/chk && cd /tmp/chk && unzip -q "$GITHUB_WORKSPACE/out/LingLing-unsigned.ipa"
+          app=Payload/LingLing.app
+          lipo -archs "$app/LingLing" | grep -q arm64
+          vtool -show-build "$app/LingLing" | grep -q 'minos 15.0'
+          [ "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = "15.0" ]
+          (cd "$GITHUB_WORKSPACE/out" && shasum -a 256 LingLing-unsigned.ipa | tee SHA256SUMS.txt)
+
+      - name: Encrypt outputs (age)
+        if: always()
+        shell: bash
+        run: |
+          command -v age >/dev/null || brew install age >/dev/null
+          mkdir -p out enc
+          cp build/xcodebuild.log out/ 2>/dev/null || true
+          grep -E 'error:|warning: .*Swift|\*\* BUILD' out/xcodebuild.log > out/errors.txt 2>/dev/null || true
+          cp /tmp/build-logs/build.log out/ 2>/dev/null || true
+          tar -C out -cf - . | age -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_HARK" -r "$AGE_RECIPIENT_LL" -o enc/lingling.tar.age
+          ls -l enc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LingLing
+          path: enc/lingling.tar.age
+          retention-days: 3
