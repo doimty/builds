@@ -1,0 +1,108 @@
+name: SoulJB (roothide + rootless)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/SoulJB
+        default: main
+        required: true
+
+run-name: SoulJB ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      THEOS_COMMIT: 34f8cfeed8276626a5fcc55b205b10c9f0f1b7fc
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/SoulJB (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/SoulJB
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.SOULJB_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          xcodebuild -version
+          echo "commit $(git rev-parse HEAD)"
+
+      - name: Install tools
+        run: |
+          brew install ldid make dpkg || true
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Set up roothide Theos
+        run: |
+          THEOS=$HOME/theos
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch -q --depth 1 origin "$THEOS_COMMIT"
+          git -C "$THEOS" checkout -q --detach FETCH_HEAD
+          git -C "$THEOS" submodule update -q --init --recursive
+          grep -q -- -fno-ptrauth-objc-class-ro "$THEOS/makefiles/targets/_common/iphone.mk" || { echo "pinned Theos lacks the iOS 15 class_ro fix"; exit 1; }
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git $HOME/sdks
+          cd $HOME/sdks && git sparse-checkout set iPhoneOS16.5.sdk
+          mkdir -p "$THEOS/sdks" && mv $HOME/sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          echo "$THEOS/bin" >> $GITHUB_PATH
+
+      - name: Build packages
+        run: |
+          cd theos_tweak
+          rm -rf packages
+          for scheme in roothide rootless; do
+            make clean >/dev/null || true
+            rm -rf .theos/_
+            make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=$scheme
+            mkdir -p ".stage-$scheme" && cp -R .theos/_/. ".stage-$scheme/"
+          done
+          ls -l packages/
+
+      - name: Verify packages
+        run: |
+          cd theos_tweak
+          for f in $(find .stage-roothide .stage-rootless -name "*.dylib" -type f); do
+            echo "== $f"; otool -hv "$f" || true
+          done
+          for d in packages/*.deb; do echo "== $d $(dpkg-deb -f "$d" Architecture)"; done
+          shasum -a 256 packages/*.deb
+
+      - name: Encrypt packages (age)
+        if: always()
+        shell: bash
+        run: |
+          brew install age >/dev/null || true
+          mkdir -p out
+          cp /tmp/build-logs/build.log theos_tweak/packages/ 2>/dev/null || true
+          tar -C theos_tweak/packages -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -o out/souljb.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SoulJB-release
+          path: out/souljb.tar.age
+          retention-days: 3
