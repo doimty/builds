@@ -9,12 +9,21 @@ on:
         description: Branch, tag or commit of doimty/MinisRoot
         default: main
         required: true
+      runner:
+        description: Runner label. Dispatch one run per label; the first to get a machine cancels its still-queued twins.
+        type: choice
+        default: macos-26
+        options: [macos-26, macos-26-intel, macos-15-intel]
 
-run-name: MinisRoot ${{ inputs.ref }}
+run-name: MinisRoot ${{ inputs.ref }} [${{ inputs.runner || 'macos-26' }}]
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 240
     env:
       EXPECTED_XCODE: "Xcode 26.2"
@@ -51,6 +60,22 @@ jobs:
           set -eo pipefail
           source "$1"
           SH
+
+      - name: Cancel queued twins (same ref, other runner)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions"
+          for st in queued waiting requested pending; do
+            curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$api/workflows/minisroot.yml/runs?status=$st&per_page=50" \
+              | jq -r --arg ref "$REF" --arg me "$GITHUB_RUN_ID" \
+                  '.workflow_runs[] | select((.id|tostring) != $me) | select(.display_title | startswith("MinisRoot " + $ref + " [")) | .id' \
+              | while read -r id; do
+                  curl -fsS -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" "$api/runs/$id/cancel" && echo "cancelled twin $id" || true
+                done || true
+          done
 
       - name: Check out doimty/MinisRoot (private, read-only deploy key)
         uses: actions/checkout@v4
