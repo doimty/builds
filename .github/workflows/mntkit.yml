@@ -1,0 +1,114 @@
+name: MntKit (roothide + rootless)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/MntKit
+        default: main
+        required: true
+
+run-name: MntKit ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/MntKit (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/MntKit
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.MNTKIT_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          xcodebuild -version
+          echo "commit $(git rev-parse HEAD)"
+
+      - name: Tools and RootHide headers/lib (pinned)
+        run: |
+          for f in ldid dpkg; do brew list --versions "$f" >/dev/null 2>&1 || brew install "$f"; done
+          git init -q /tmp/rhh && git -C /tmp/rhh fetch -q --depth 1 https://github.com/roothide/headers.git e1132e2bbc3ca15c50e2311bcd349cb7353409e1 && git -C /tmp/rhh checkout -q FETCH_HEAD
+          git init -q /tmp/rhl && git -C /tmp/rhl fetch -q --depth 1 https://github.com/roothide/lib.git 85e9b5b8aff11bbefc59525c64c8f55149926e56 && git -C /tmp/rhl checkout -q FETCH_HEAD
+
+      - name: Build roothide + rootless
+        run: |
+          cd impl
+          export CC="$(xcrun --sdk iphoneos -f clang)" SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          export LIPO="$(xcrun -f lipo)" LDID=ldid ROOTHIDE_INC=/tmp/rhh ROOTHIDE_LIB=/tmp/rhl/iphone/roothide
+          export SWIFTC="$(xcrun --sdk iphoneos -f swiftc)"
+          export ARCHS="arm64 arm64e"
+          echo 'int x;' | "$CC" -target arm64e-apple-ios15.0 -isysroot "$SDK" -fno-ptrauth-objc-class-ro -x c -fsyntax-only - \
+            || { echo "this clang lacks -fno-ptrauth-objc-class-ro; arm64e would crash on iOS 15"; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/out-debs"
+          deb="$(SCHEME=roothide scripts/package-local.sh)"
+          cp "$deb" "$GITHUB_WORKSPACE/out-debs/"
+          deb="$(SCHEME=rootless scripts/package-local.sh)"
+          cp "$deb" "$GITHUB_WORKSPACE/out-debs/"
+
+      - name: Check packages
+        run: |
+          O="$GITHUB_WORKSPACE/out-debs"
+          sdk_of() { otool -l "$1" | awk '/LC_BUILD_VERSION/{f=1} f&&/ sdk /{print $2; exit}'; }
+          ls $O/*_iphoneos-arm64e.deb $O/*_iphoneos-arm64.deb >/dev/null || { echo "need both debs"; exit 1; }
+          for deb in $O/*.deb; do
+            echo "== $deb"
+            case "$deb" in *arm64e.deb) jb=""; rh=1;; *) jb="var/jb/"; rh=0;; esac
+            rm -rf /tmp/x && dpkg-deb -x "$deb" /tmp/x
+            for b in ${jb}usr/libexec/mntkitd ${jb}Applications/MntKit.app/MntKit; do
+              archs="$(lipo -archs /tmp/x/$b)"; echo "$b: $archs"
+              case "$archs" in *arm64e*) ;; *) echo "missing arm64e"; exit 1;; esac
+              if [ $rh = 1 ]; then otool -L /tmp/x/$b | grep -q '@loader_path/.jbroot/usr/lib/libroothide.dylib'
+              elif otool -L /tmp/x/$b | grep -q roothide; then echo "rootless links libroothide"; exit 1; fi
+            done
+            ldid -e /tmp/x/${jb}usr/libexec/mntkitd | grep -q com.apple.private.bindfs-allow
+            ldid -e /tmp/x/${jb}Applications/MntKit.app/MntKit | grep -q platform-application
+            otool -L /tmp/x/${jb}Applications/MntKit.app/MntKit | grep -q /usr/lib/swift/libswiftCore.dylib
+            if ls /tmp/x/${jb}Applications/MntKit.app/Frameworks/libswift*.dylib >/dev/null 2>&1; then echo "embedded Swift libs"; exit 1; fi
+            [ "$(sdk_of /tmp/x/${jb}Applications/MntKit.app/MntKit)" = "$(sdk_of /tmp/x/${jb}usr/libexec/mntkitd)" ]
+            if [ $rh = 0 ]; then grep -q '<string>/var/jb/usr/libexec/mntkitd</string>' /tmp/x/${jb}Library/LaunchDaemons/com.doimty.mntkit.daemon.plist; fi
+            dpkg-deb -f "$deb" Package Version Architecture Depends
+          done
+          shasum -a 256 $O/*.deb
+
+      - name: Encrypt packages (age)
+        if: always()
+        shell: bash
+        run: |
+          brew install age >/dev/null || true
+          mkdir -p out out-debs
+          cp /tmp/build-logs/build.log out-debs/ 2>/dev/null || true
+          tar -C out-debs -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -o out/mntkit.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mntkit
+          path: out/mntkit.tar.age
+          retention-days: 3
