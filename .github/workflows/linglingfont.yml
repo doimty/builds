@@ -88,6 +88,28 @@ jobs:
           [ "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = "15.0" ]
           (cd "$GITHUB_WORKSPACE/out" && shasum -a 256 LingLingFont.ipa | tee SHA256SUMS.txt)
 
+      - name: WOFF2 packer self-check (pure Foundation, swiftc)
+        run: |
+          cat > /tmp/main.swift <<'SW'
+          import Foundation
+          let args = CommandLine.arguments
+          precondition(args.count >= 3, "usage: llfpack in.ttf out.woff2")
+          let source = try Data(contentsOf: URL(fileURLWithPath: args[1]))
+          let packed = try FontPacker.woff2(from: source)
+          try packed.write(to: URL(fileURLWithPath: args[2]))
+          var bad = 0
+          var off = 0x3fff
+          while off < packed.count {
+              if packed[off] != 0x41 { bad += 1 }
+              off += 0x4000
+          }
+          print("packer: in=\(source.count) out=\(packed.count) pageTailBad=\(bad)")
+          precondition(packed.count >= 48 && packed.prefix(4).elementsEqual("wOF2".utf8))
+          precondition(bad == 0)
+          SW
+          swiftc Sources/LingLingFont/Core/WOFF2Packer.swift /tmp/main.swift -o /tmp/llfpack
+          /tmp/llfpack Fonts/DejaVuSansMono.ttf out/DejaVuSansMono.woff2
+
       - name: Encrypt outputs (age)
         if: always()
         shell: bash
