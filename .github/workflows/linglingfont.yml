@@ -1,0 +1,83 @@
+name: LingLingFont (iOS 15 unsigned IPA)
+
+# doimty/LingLingFont is private: checked out with a read-only deploy key,
+# every output (IPA + build log) is age-encrypted before upload.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/LingLingFont
+        default: feat/font-preview
+        required: true
+
+run-name: LingLingFont ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT_LLF: age1kjny83qtejrx8awey88uf2rfjpvxrx3494lmnku0kg29thhmpf8q6nmkkw
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/LingLingFont (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/LingLingFont
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.LINGLINGFONT_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Build unsigned IPA
+        run: |
+          mkdir -p out build
+          git rev-parse HEAD | tee out/COMMIT.txt
+          xcodebuild -version
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          ( bash scripts/build-ipa.sh ) 2>&1 | tee build/xcodebuild.log
+          cp build/LingLingFont.ipa out/
+
+      - name: Check deployment target (must be 15.0)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/chk && mkdir /tmp/chk && cd /tmp/chk && unzip -q "$GITHUB_WORKSPACE/out/LingLingFont.ipa"
+          app=Payload/LingLingFont.app
+          lipo -archs "$app/LingLingFont" | grep -q arm64
+          vtool -show-build "$app/LingLingFont" | grep -q 'minos 15.0'
+          [ "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = "15.0" ]
+          (cd "$GITHUB_WORKSPACE/out" && shasum -a 256 LingLingFont.ipa | tee SHA256SUMS.txt)
+
+      - name: Encrypt outputs (age)
+        if: always()
+        shell: bash
+        run: |
+          command -v age >/dev/null || brew install age >/dev/null
+          mkdir -p out enc
+          cp build/xcodebuild.log out/ 2>/dev/null || true
+          grep -E 'error:|warning: .*Swift|\*\* BUILD' out/xcodebuild.log > out/errors.txt 2>/dev/null || true
+          cp /tmp/build-logs/build.log out/ 2>/dev/null || true
+          tar -C out -cf - . | age -r "$AGE_RECIPIENT_LLF" -o enc/linglingfont.tar.age
+          ls -l enc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LingLingFont
+          path: enc/linglingfont.tar.age
+          retention-days: 3
