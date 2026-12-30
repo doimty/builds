@@ -106,7 +106,7 @@ jobs:
             cp .theos/obj/Glyph.dylib release-artifacts/Glyph.dylib
           fi
           otool -L release-artifacts/Glyph.dylib
-          if otool -L release-artifacts/Glyph.dylib | tail -n +3 | grep -Ei 'substrate|ellekit|libhooker|roothide'; then echo "TrollFools dylib links a jailbreak library"; exit 1; fi
+          if otool -L release-artifacts/Glyph.dylib | grep -v ':$' | grep -v 'DynamicLibraries/Glyph.dylib' | grep -Ei 'substrate|ellekit|libhooker|roothide'; then echo "TrollFools dylib links a jailbreak library"; exit 1; fi
           lipo -info release-artifacts/Glyph.dylib
           ldid -S release-artifacts/Glyph.dylib
           shasum -a 256 packages/*.deb release-artifacts/Glyph.dylib | tee release-artifacts/SHA256SUMS
