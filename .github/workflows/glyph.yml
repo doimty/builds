@@ -11,12 +11,16 @@ on:
         description: Branch, tag or commit of doimty/Glyph
         default: main
         required: true
+      runner:
+        description: macOS runner label (macos-15 arm64 is often out of capacity; macos-15-intel as fallback)
+        default: macos-15
+        required: false
 
-run-name: Glyph ${{ inputs.ref }}
+run-name: Glyph ${{ inputs.ref }} on ${{ inputs.runner }}
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     env:
       THEOS_COMMIT: 34f8cfeed8276626a5fcc55b205b10c9f0f1b7fc
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
