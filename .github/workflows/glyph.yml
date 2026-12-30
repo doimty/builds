@@ -1,0 +1,123 @@
+name: Glyph (roothide deb + TrollFools dylib)
+
+# Port of doimty/Glyph .github/workflows/build.yml (package job):
+# macos-15 + Xcode 16.4, pinned roothide Theos, Xcode system iPhoneOS SDK,
+# build-log ABI gate, package + Mach-O gates. Output is age-encrypted.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/Glyph
+        default: main
+        required: true
+
+run-name: Glyph ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      THEOS_COMMIT: 34f8cfeed8276626a5fcc55b205b10c9f0f1b7fc
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      THEOS_PACKAGE_SCHEME: roothide
+      FINALPACKAGE: 1
+      AGE_RECIPIENT: age13h8sqqy6cefmwwawez452ttap23gdr9lz7kgc5hv8nxtvze37eusgx478e
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
+    defaults:
+      run:
+        # Public repo: every step's output goes to a log that ships only inside the encrypted artifact.
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/Glyph (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/Glyph
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.GLYPH_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun clang --version | head -1
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install tools
+        run: |
+          brew install dpkg ldid make || true
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Set up roothide Theos (pinned, no bundled SDK)
+        run: |
+          THEOS=$HOME/theos
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch -q --depth 1 --no-recurse-submodules origin "$THEOS_COMMIT"
+          git -C "$THEOS" checkout -q --detach FETCH_HEAD
+          git -C "$THEOS" submodule update -q --init --recursive
+          # iOS < 15.4 arm64e: Theos must add -fno-ptrauth-objc-class-ro (theos/theos#898).
+          grep -q -- -fno-ptrauth-objc-class-ro "$THEOS/makefiles/targets/_common/iphone.mk" || { echo "pinned Theos lacks the iOS 15 class_ro fix"; exit 1; }
+          if [ -d "$THEOS/sdks" ] && find "$THEOS/sdks" -maxdepth 1 -name '*.sdk' -print -quit | grep -q .; then
+            echo 'roothide lane must not place an SDK in $THEOS/sdks'; exit 1
+          fi
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          echo "$THEOS/bin" >> $GITHUB_PATH
+
+      - name: Build roothide deb
+        run: |
+          echo "commit $(git rev-parse HEAD)"
+          rm -rf packages release-artifacts && mkdir -p packages release-artifacts
+          make clean
+          unset SYSROOT
+          make package
+          ls -l packages
+
+      - name: Build TrollFools dylib
+        run: |
+          unset SYSROOT
+          if [ -x scripts/build-trollfools.sh ] || [ -f scripts/build-trollfools.sh ]; then
+            bash scripts/build-trollfools.sh release-artifacts/Glyph.dylib
+          else
+            make clean
+            THEOS_PACKAGE_SCHEME= make
+            cp .theos/obj/Glyph.dylib release-artifacts/Glyph.dylib
+          fi
+          otool -L release-artifacts/Glyph.dylib
+          if otool -L release-artifacts/Glyph.dylib | grep -Ei 'substrate|ellekit|libhooker|roothide'; then echo "TrollFools dylib links a jailbreak library"; exit 1; fi
+          lipo -info release-artifacts/Glyph.dylib
+          ldid -S release-artifacts/Glyph.dylib
+          shasum -a 256 packages/*.deb release-artifacts/Glyph.dylib | tee release-artifacts/SHA256SUMS
+          echo "source_sha=$(git rev-parse HEAD)" > release-artifacts/provenance.txt
+
+      - name: Encrypt (age; only the holders of the private keys can open it)
+        if: always()
+        shell: bash
+        run: |
+          brew install age >/dev/null || true
+          mkdir -p out packages release-artifacts
+          cp /tmp/build-logs/build.log release-artifacts/steps.log 2>/dev/null || true
+          tar -cf - packages release-artifacts | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -o out/glyph.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Glyph
+          path: out/glyph.tar.age
+          retention-days: 3

@@ -18,6 +18,7 @@ Public build runners for doimty's private repositories. Public repos get unlimit
 | `dppp-pc.yml` | doimty/DPPP | DPPP.exe (pc/, PyInstaller onefile with webui, windows-latest) |
 | `urlschemeguard.yml` | doimty/URLSchemeGuard | macos-15, Xcode 16.4, roothide Theos 88506b2, system SDK, arm64e roothide deb with ABI/Mach-O gates |
 | `lingling.yml` | doimty/LingLing | 灵灵表情包 unsigned IPA (iOS 15, macos-15) |
+| `glyph.yml` | doimty/Glyph | roothide arm64e deb + TrollFools Glyph.dylib (macos-15, Xcode 16.4, roothide Theos 34f8cfe) |
 | `linglingfont.yml` | doimty/LingLingFont | 灵灵字体 unsigned IPA (iOS 15, macos-15；产物加密给本地 LLF 收件人) |
 
 Start a build: Actions → choose the workflow → Run workflow → enter the branch, tag or commit.
