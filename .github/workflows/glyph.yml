@@ -1,4 +1,4 @@
-name: Glyph (roothide deb + TrollFools dylib)
+name: Glyph (roothide + rootless debs + TrollFools dylib)
 
 # Port of doimty/Glyph .github/workflows/build.yml (package job):
 # macos-15 + Xcode 16.4, pinned roothide Theos, Xcode system iPhoneOS SDK,
@@ -86,6 +86,13 @@ jobs:
           make clean
           unset SYSROOT
           make package
+          ls -l packages
+
+      - name: Build rootless deb
+        run: |
+          make clean
+          unset SYSROOT
+          THEOS_PACKAGE_SCHEME=rootless make package
           ls -l packages
 
       - name: Build TrollFools dylib
