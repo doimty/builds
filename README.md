@@ -21,5 +21,6 @@ Public build runners for doimty's private repositories. Public repos get unlimit
 | `glyph.yml` | doimty/Glyph | roothide arm64e deb + TrollFools Glyph.dylib (macos-15, Xcode 16.4, roothide Theos 34f8cfe) |
 | `prism.yml` | doimty/Prism | roothide arm64e + rootless arm64 debs + TrollFools Prism.dylib (macos-15, Xcode 16.4, roothide Theos 34f8cfe) |
 | `linglingfont.yml` | doimty/LingLingFont | 灵灵字体 unsigned IPA (iOS 15, macos-15；产物加密给本地 LLF 收件人) |
+| `promotion.yml` | doimty/ProMotion-120Hz | roothide (arm64e) + rootless (arm64) debs, replayd module included (port of its release-build.yml: Xcode 16.4 / iOS 18.5 SDK, roothide Theos 88506b2, host tests + package gates) |
 
 Start a build: Actions → choose the workflow → Run workflow → enter the branch, tag or commit.

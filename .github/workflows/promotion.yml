@@ -1,0 +1,121 @@
+name: ProMotion-120Hz (roothide + rootless)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/ProMotion-120Hz
+        default: main
+        required: true
+
+run-name: promotion ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+      FINALPACKAGE: 1
+      PYTHONDONTWRITEBYTECODE: '1'
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/ProMotion-120Hz (private, read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/ProMotion-120Hz
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.PROMOTION_120HZ_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select Xcode 16.4 (iOS 18.5 SDK)
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 18.5
+          echo "commit $(git rev-parse HEAD)"
+          grep '^Version:' control
+
+      - name: Install tools
+        run: |
+          for f in dpkg ldid make; do brew list --versions "$f" >/dev/null 2>&1 || brew install "$f"; done
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Source contracts and host tests
+        run: |
+          python3 scripts/verify-release-source.py
+          python3 tests/test_float_metadata_scope.py -v
+          bash scripts/verify-keepalive-always-on.sh
+          bash scripts/verify-render-pacing-ablation.sh
+          python3 tests/test_daily_reliability.py -v
+          python3 tests/test_header_reason_policy.py -v
+          python3 tests/test_frame_timing.py -v
+          python3 tests/test_no_recording_release.py -v
+          python3 tests/test_dual_release.py -v
+          python3 tests/test_game_policy.py -v
+          python3 scripts/verify-no-recording.py
+
+      - name: Set up roothide Theos
+        run: |
+          THEOS=$RUNNER_TEMP/promotion-theos
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch -q --depth 1 origin "$THEOS_COMMIT"
+          git -C "$THEOS" checkout -q --detach FETCH_HEAD
+          git -C "$THEOS" submodule update -q --init --recursive
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+
+      - name: Build roothide + rootless
+        run: |
+          mkdir -p out-debs
+          for scheme in roothide rootless; do
+            rm -rf packages
+            make clean package PM_SCHEME="$scheme" FINALPACKAGE=1 SDKVERSION=18.5 messages=yes 2>&1 | tee /tmp/make-$scheme.txt
+            if grep -q 'incompatible arm64e ABI compiler' /tmp/make-$scheme.txt; then echo 'FATAL: incompatible arm64e ABI compiler'; exit 1; fi
+            test "$(find packages -maxdepth 1 -name '*.deb' | wc -l | tr -d ' ')" = 1
+            deb="$(ls packages/*.deb)"
+            python3 scripts/verify-release-package.py "$deb" --scheme "$scheme" --canonicalize
+            python3 scripts/verify-no-recording.py --deb "$deb"
+            cp "$deb" out-debs/
+          done
+          python3 scripts/verify-release-source.py
+          git rev-parse HEAD > out-debs/source-commit.txt
+          ls -l out-debs; shasum -a 256 out-debs/*.deb
+
+      - name: Encrypt packages (age)
+        if: always()
+        shell: bash
+        run: |
+          brew install age >/dev/null || true
+          mkdir -p out out-debs
+          cp /tmp/build-logs/build.log out-debs/ 2>/dev/null || true
+          tar -C out-debs -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -o out/promotion.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: promotion
+          path: out/promotion.tar.age
+          retention-days: 3
