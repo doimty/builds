@@ -19,6 +19,7 @@ Public build runners for doimty's private repositories. Public repos get unlimit
 | `urlschemeguard.yml` | doimty/URLSchemeGuard | input `runner` (macos-15 / macos-15-intel), Xcode 16.4, roothide Theos 34f8cfe, system SDK; roothide arm64e deb (ABI/Mach-O gates) + rootless arm64 deb |
 | `lingling.yml` | doimty/LingLing | 灵灵表情包 unsigned IPA (iOS 15, macos-15) |
 | `glyph.yml` | doimty/Glyph | roothide arm64e deb + TrollFools Glyph.dylib (macos-15, Xcode 16.4, roothide Theos 34f8cfe) |
+| `prism.yml` | doimty/Prism | roothide arm64e + rootless arm64 debs + TrollFools Prism.dylib (macos-15, Xcode 16.4, roothide Theos 34f8cfe) |
 | `linglingfont.yml` | doimty/LingLingFont | 灵灵字体 unsigned IPA (iOS 15, macos-15；产物加密给本地 LLF 收件人) |
 
 Start a build: Actions → choose the workflow → Run workflow → enter the branch, tag or commit.
