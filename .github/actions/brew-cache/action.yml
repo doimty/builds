@@ -1,0 +1,91 @@
+name: brew-cache
+description: >
+  Install Homebrew formulae. On Intel runners (Homebrew ships no bottles
+  there, so everything builds from source) the kegs it adds are kept in the
+  Actions cache and relinked on later runs. Arm runners just install.
+  Use as: uses: doimty/builds/.github/actions/brew-cache@main
+inputs:
+  tools:
+    description: Space-separated formulae, e.g. "dpkg ldid make age"
+    required: true
+  version:
+    description: Bump to throw the cache away
+    required: false
+    default: "1"
+outputs:
+  cache-hit:
+    description: "true when the kegs came from the cache"
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: brew-cache key
+      id: key
+      if: runner.arch == 'X64'
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+        VER: ${{ inputs.version }}
+      run: |
+        # Same image + same tool list = same kegs. A runner image update or a
+        # different tool list starts a fresh cache instead of mixing versions.
+        sorted="$(echo $TOOLS | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')"
+        hash="$(printf '%s' "$sorted" | shasum -a 256 | cut -c1-12)"
+        echo "key=brewkegs-${ImageOS:-macos}-${ImageVersion:-0}-x64-${hash}-v${VER}" >> "$GITHUB_OUTPUT"
+        # Kegs the image already has never go into the cache.
+        brew list --formula -1 | sort -u > /tmp/brew-cache-pre.txt
+
+    - name: brew-cache restore
+      id: restore
+      if: runner.arch == 'X64'
+      uses: actions/cache/restore@v4
+      with:
+        path: /tmp/brew-cache.tar
+        key: ${{ steps.key.outputs.key }}
+
+    - name: brew-cache install
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+      run: |
+        CELLAR="$(brew --cellar)"
+        if [ -f /tmp/brew-cache.tar ]; then
+          tar -xf /tmp/brew-cache.tar -C "$CELLAR"
+          # Relink every cached keg (bin/opt links), then install whatever is missing.
+          while read -r f; do
+            [ -n "$f" ] && brew link --overwrite "$f" >/dev/null 2>&1 || true
+          done < "$CELLAR/.brew-cache-kegs"
+          rm -f "$CELLAR/.brew-cache-kegs"
+        fi
+        for t in $TOOLS; do
+          brew list --versions "$t" >/dev/null 2>&1 || brew install "$t" || echo "::warning::brew install $t failed"
+        done
+
+    - name: brew-cache pack
+      id: pack
+      if: runner.arch == 'X64' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        CELLAR="$(brew --cellar)"
+        brew list --formula -1 | sort -u > /tmp/brew-cache-post.txt
+        comm -13 /tmp/brew-cache-pre.txt /tmp/brew-cache-post.txt > "$CELLAR/.brew-cache-kegs"
+        if [ ! -s "$CELLAR/.brew-cache-kegs" ]; then
+          echo "nothing new to cache"; rm -f "$CELLAR/.brew-cache-kegs"; exit 0
+        fi
+        ( cd "$CELLAR" && tar -cf /tmp/brew-cache.tar .brew-cache-kegs $(cat .brew-cache-kegs) )
+        rm -f "$CELLAR/.brew-cache-kegs"
+        echo "ready=true" >> "$GITHUB_OUTPUT"
+        ls -l /tmp/brew-cache.tar
+
+    # Saved right after install, before the long build: a run cancelled later
+    # (the other runner of a race finished first) still leaves the cache.
+    - name: brew-cache save
+      if: runner.arch == 'X64' && steps.pack.outputs.ready == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: /tmp/brew-cache.tar
+        key: ${{ steps.key.outputs.key }}

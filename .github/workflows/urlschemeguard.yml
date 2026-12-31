@@ -68,10 +68,13 @@ jobs:
           xcrun clang --version | head -1
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Install tools
-        run: |
-          brew install dpkg ldid make || true
-          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+      - name: Homebrew tools (Intel kegs cached)
+        uses: doimty/builds/.github/actions/brew-cache@main
+        with:
+          tools: dpkg ldid make age
+
+      - name: GNU make on PATH
+        run: echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
 
       - name: Set up roothide Theos (pinned, no bundled SDK)
         run: |

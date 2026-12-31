@@ -62,44 +62,13 @@ jobs:
           xcrun clang --version | head -1
           xcrun --sdk iphoneos --show-sdk-version
 
-      # Homebrew ships no bottles for Intel macOS, so there dpkg/ldid/make/age build from source (~35 min).
-      # Keep the built kegs in the Actions cache and relink them on the next run.
-      - name: Restore tool cache (Intel)
-        if: runner.arch == 'X64'
-        id: toolcache
-        uses: actions/cache/restore@v4
+      - name: Homebrew tools (Intel kegs cached)
+        uses: doimty/builds/.github/actions/brew-cache@main
         with:
-          path: /tmp/brewtools.tar
-          key: brewtools-macos-x64-v1
+          tools: dpkg ldid make age
 
-      - name: Install tools
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
-        run: |
-          CELLAR="$(brew --cellar)"
-          if [ -f /tmp/brewtools.tar ]; then
-            tar -xf /tmp/brewtools.tar -C "$CELLAR"
-            for f in $(cat "$CELLAR/.glyph-brewtools"); do brew link --overwrite "$f" >/dev/null 2>&1 || true; done
-          fi
-          brew install dpkg ldid make age || true
-          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
-
-      - name: Pack tool cache (Intel, first run)
-        if: runner.arch == 'X64' && steps.toolcache.outputs.cache-hit != 'true'
-        run: |
-          CELLAR="$(brew --cellar)"
-          { echo dpkg ldid make age; brew deps --installed dpkg ldid make age 2>/dev/null | cut -d: -f2; } | tr ' ' '\n' | sed '/^$/d' | sort -u > "$CELLAR/.glyph-brewtools"
-          ( cd "$CELLAR" && tar -cf /tmp/brewtools.tar .glyph-brewtools $(for f in $(cat .glyph-brewtools); do [ -d "$f" ] && echo "$f"; done) )
-          ls -l /tmp/brewtools.tar
-
-      - name: Save tool cache (Intel, first run)
-        if: runner.arch == 'X64' && steps.toolcache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /tmp/brewtools.tar
-          key: brewtools-macos-x64-v1
+      - name: GNU make on PATH
+        run: echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
 
       - name: Set up roothide Theos (pinned, no bundled SDK)
         run: |

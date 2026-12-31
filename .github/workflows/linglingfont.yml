@@ -69,6 +69,11 @@ jobs:
           ssh-key: ${{ secrets.LINGLINGFONT_DEPLOY_KEY }}
           persist-credentials: false
 
+      - name: Homebrew tools (Intel kegs cached)
+        uses: doimty/builds/.github/actions/brew-cache@main
+        with:
+          tools: xcodegen age
+
       - name: Build unsigned IPA
         run: |
           mkdir -p out build
