@@ -1,0 +1,84 @@
+name: Geranium (TrollStore tipa)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of doimty/Geranium
+        default: main
+        required: true
+
+run-name: Geranium ${{ inputs.ref }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
+      AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
+      AGE_RECIPIENT_MOMO: age107vrtzkw7frz05txrxa0rufft2hu8fafj9zwpm58ej424x7zpfkqmw80m7
+      AGE_RECIPIENT_HARK: age1j3vvkrs7tl8475xhcmm7zqsl3025ngusn2fs62z94a0t0ft8quyqg0892x
+    defaults:
+      run:
+        shell: bash /tmp/quiet-step.sh {0}
+    steps:
+      - name: Quiet step wrapper
+        shell: bash
+        run: |
+          cat > /tmp/quiet-step.sh <<'SH'
+          #!/bin/bash
+          mkdir -p /tmp/build-logs
+          echo "== step ${GITHUB_ACTION} $(date -u +%T)" >> /tmp/build-logs/build.log
+          exec >>/tmp/build-logs/build.log 2>&1
+          set -eo pipefail
+          source "$1"
+          SH
+
+      - name: Check out doimty/Geranium
+        uses: actions/checkout@v4
+        with:
+          repository: doimty/Geranium
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          xcodebuild -version
+          echo "commit $(git rev-parse HEAD)"
+
+      - name: Install tools
+        run: brew install ldid || true
+
+      - name: Build tipa
+        run: |
+          xcodebuild -project Geranium.xcodeproj -scheme Geranium -configuration Release \
+            -derivedDataPath build/DD -destination 'generic/platform=iOS' \
+            ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/build-logs/xcodebuild.log | grep -E "error:|warning: .*(MainActor|isolated)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -E "error:" /tmp/build-logs/xcodebuild.log > /tmp/build-logs/errors.txt || true
+          APP=build/DD/Build/Products/Release-iphoneos/Geranium.app
+          test -f "$APP/Geranium"
+          rm -rf "$APP/_CodeSignature" "$APP/embedded.mobileprovision"
+          ldid -Sentitlements.plist "$APP/Geranium"
+          EXT="$APP/PlugIns/Bookmark Location in Geranium.appex"
+          if [ -d "$EXT" ]; then ldid -S"Bookmark Location in Geranium/entitlements.plist" "$EXT/Bookmark Location in Geranium"; fi
+          mkdir -p out Payload && cp -R "$APP" Payload/ && zip -qry out/Geranium.tipa Payload
+          shasum -a 256 out/Geranium.tipa
+
+      - name: Encrypt outputs (age)
+        if: always()
+        shell: bash
+        run: |
+          brew install age >/dev/null || true
+          mkdir -p pkg out
+          cp out/*.tipa pkg/ 2>/dev/null || true
+          cp /tmp/build-logs/* pkg/ 2>/dev/null || true
+          tar -C pkg -cf - . | age -r "$AGE_RECIPIENT" -r "$AGE_RECIPIENT_DOME" -r "$AGE_RECIPIENT_MOMO" -r "$AGE_RECIPIENT_HARK" -o out/geranium.tar.age
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Geranium
+          path: out/geranium.tar.age
+          retention-days: 3
