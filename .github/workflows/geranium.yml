@@ -7,12 +7,16 @@ on:
         description: Branch, tag or commit of doimty/Geranium
         default: main
         required: true
+      runner:
+        description: Runner label (macos-15 or macos-15-intel when arm64 capacity is short)
+        default: macos-15
+        required: false
 
-run-name: Geranium ${{ inputs.ref }}
+run-name: Geranium ${{ inputs.ref }} (${{ inputs.runner || 'macos-15' }})
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     env:
       AGE_RECIPIENT: age1llcrczafqzlk5vghthcyvssrdttmx23ltzklyyr80xg4qlvnkqcqwy66u9
       AGE_RECIPIENT_DOME: age17s425l8g344df7tjklxtsr7nvfy7e93a5p90cm9ndcqstfy4ddrszlg2ml
